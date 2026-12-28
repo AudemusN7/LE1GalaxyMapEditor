@@ -1,82 +1,40 @@
-# Getting Started
+# Your first edit
 
-This guide takes you from the release archive to your first committed galaxy-map edit.
+Let’s change the picture above Earth’s description. You’ll only be editing one existing row, so you can leave the ID ranges blank.
 
-## Requirements
+## Open your DLC
 
-- 64-bit Windows 10 or Windows 11.
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+If your mod already has a galaxy map PCC, click **Open module**, select it and [skip to the picker](#pick-an-image).
 
-You need the Desktop Runtime, not the larger developer SDK. The runtime is not bundled with the application.
+Starting from scratch? Create your LE1 DLC in ME3Tweaks Mod Manager first. In the editor, click **New module**, choose a filename inside `CookedPCConsole` and click **Create PCC**.
 
-## First Startup
+Here’s the folder layout for the example mod, Cosmos.
 
-On first launch, the editor loads its built-in **BASEGAME READ-ONLY** data. On later launches it also restores the DLC module profiles remembered in your workspace.
+```text
+DLC_MOD_Cosmos/
+├── AutoLoad.ini
+└── CookedPCConsole/
+    └── Cosmos_GalaxyMap.pcc
+```
 
-![First launch showing BASEGAME READ-ONLY, the module bar and the New Module and Open Module controls](images/first-launch.png)
+## Pick an image
 
-## Create an authoring module
+Press **Ctrl+K**, search for `Sol Earth` and press **Enter**. In the Inspector, look for **Preview image** under **System-view display**. You can also type `ImageIndex` in the filter to find it.
 
-Before choosing **New Module**, create the DLC structure with ME3Tweaks Mod Manager. The DLC must contain:
+![Earth selected in Sol, with the Browse button beside image 116 in the Inspector](images/main-window.png)
 
-- a valid `AutoLoad.ini` in the DLC root, with `ModName` and a non-negative `ModMount` under `[ME1DLCMOUNT]`;
-- a `CookedPCConsole` folder directly beneath that root.
-- A M3DA script for merging your 2DA tables (does not need to exist when working with this editor however, only when installing the mod).
+Click **Browse** and double-click a different image. Choose your DLC if the editor asks where to put the change.
 
-Choose **New Module** and save the new `.pcc` directly inside `CookedPCConsole`. The editor reads the module tag from the DLC folder name and the display name and mount priority from `AutoLoad.ini`. Then complete the editor-owned settings:
+![Earth’s current image, number 116, highlighted in the picker](images/image-picker.png)
 
-| Field | What to enter |
-|---|---|
-| **Display name** | The readable name shown in the editor. This does not alter `AutoLoad.ini`. |
-| **Map colour** | The colour used to identify this module's rows and values. |
-| **TLK locale** | The locale used when displaying string references for this module. |
-| **Resource PCCs** | Optional PCCs from the same DLC whose `Texture2D` exports should be available to previews and texture menus. These remain read-only. |
-| Reserved ranges | Inclusive ID ranges available for new rows. Leave ranges blank for 2DAs you don't need to include. These can be changed later. |
+Click the thumbnail under **Open Planet Designer** to see the new artwork at full size. Earth’s 3D surface will still look the same.
 
-Planet and PlotPlanet share the same reserved range. Reserved ranges must not overlap another mounted module's ranges or existing BASEGAME/module row IDs.
+## Save and test
 
-![New Module window showing the PCC destination, editor settings, resource PCCs and reserved ID ranges](images/new-module.png)
+Press **Ctrl+S** in the main window. Look for **Planet #6** under your DLC, then confirm the commit. Your PCC now contains a copy of Earth’s row with the new image index.
 
-Creating the module immediately creates a valid, row-empty galaxy-map PCC. Only tables with a reserved range are included. If you add a range later, the editor creates that table export when you first commit authored content for it.
+If you’re using 2DA Merge, include the Planet export in your `.m3da`. Install the DLC through Mod Manager, then visit Sol in-game and select Earth.
 
-## Alternate: Open an existing module
+Want the original picture back? Pick **116** and commit again. Deleting your DLC’s Earth row would undo **all** your changes to Earth.
 
-If your DLC already has a galaxy-map PCC, or a remembered profile needs to be relinked after the DLC moved, choose **Open Module**.
-
-Select the `.pcc` inside its `CookedPCConsole` folder. The editor reads the supported galaxy-map exports directly and creates or reconnects an editor-owned profile. Existing row IDs are used to suggest any reservation ranges that the profile does not already define.
-
-## Make your first edit
-
-1. Select a Cluster, System, planet or system object in the **HIERARCHY** or map view.
-2. Change a value in **PROPERTIES**.
-3. If the row comes from BASEGAME, choose the writable module that should receive the override.
-4. Review the uncommitted-change indicator on the module bar.
-5. Choose **Commit**, review the staged changes, then choose **Commit changes** to update the galaxy-map PCC.
-
-![Selected BASEGAME planet with the Choose edit module window open](images/choose-edit-module.png)
-
-You can also begin with **Add Cluster**, **Add System** or **Add Planet/Object**. New content is created inside the active module's reserved ID ranges.
-You may also right click on any Cluster, System or Planet/Object and **Clone** it. This will create an exact copy of it inside your module, and optionally all the children of a cluster/system as well.
-
-## Before committing
-
-Check the validation summary at the bottom of the window. Errors are red, warnings are amber and information messages use the interface accent colour.
-
-General diagnostics do not automatically block **Commit**. Resolve reported problems before testing the module in game.
-
-## Where settings are stored
-
-| Item | Location |
-|---|---|
-| Remembered workspace | `%LocalAppData%\LE1GalaxyMapEditor\workspace.json` |
-| Module profiles | `%LocalAppData%\LE1GalaxyMapEditor\modules` |
-| Startup logs | `%LocalAppData%\LE1GalaxyMapEditor\Logs` |
-| Personal Planet templates | `%LocalAppData%\LE1GalaxyMapEditor\PlanetTemplates` |
-
-The latest ten startup logs are retained automatically.
-
-## Next steps
-
-- Learn how priorities and overrides work in [Workspace and Modules](WORKSPACE-AND-MODULES.md).
-- Start authoring in the [Galaxy Map Editor](GALAXY-MAP-EDITOR.md).
-- If the application does not start, see [Troubleshooting](TROUBLESHOOTING.md).
+[Add a new planet](GALAXY-MAP-EDITOR.md#add-a-planet-or-moon) · [Choose row IDs for a mod](WORKSPACE-AND-MODULES.md#reserve-row-ids)
