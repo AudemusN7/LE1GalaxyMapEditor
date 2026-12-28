@@ -1,5 +1,6 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.ModuleSetupWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.ModuleSetupWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Galaxy Map Module"
         Width="620"
@@ -22,7 +23,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel>
-                <TextBlock x:Name="HeadingText" Text="CREATE AUTHORING MODULE" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Bold" />
+                <TextBlock FontFamily="{StaticResource HeaderFont}" x:Name="HeadingText" Text="CREATE AUTHORING MODULE" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Normal" />
                 <TextBlock x:Name="ExplanationText"
                            Margin="0,7,0,0"
                            Foreground="{StaticResource MutedTextBrush}"
@@ -84,60 +85,22 @@
                         <TextBlock Text="TLK locale" VerticalAlignment="Center" />
                         <ComboBox x:Name="TlkLocaleBox" Grid.Column="1" Padding="6,4" />
                     </Grid>
-                    <TextBlock Text="READ-ONLY RESOURCE PCCS" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Bold" />
-                    <TextBlock Margin="0,4,0,7" Foreground="{StaticResource MutedTextBrush}" FontSize="10" TextWrapping="Wrap"
+                    <TextBlock FontFamily="{StaticResource HeaderFont}" Text="READ-ONLY RESOURCE PCCS" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Normal" />
+                    <TextBlock Margin="0,4,0,7" Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"
                                Text="Register one or more PCCs from this DLC to expose their Texture2D resources. These packages are never modified." />
                     <ListBox x:Name="ResourcePackageList" Height="72" HorizontalContentAlignment="Stretch" />
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,7,0,0">
                         <Button Content="Add PCCs" Padding="11,5" Click="AddResourcePackage_OnClick" Style="{StaticResource ChromeButtonStyle}" />
-                        <Button Content="Remove" Margin="7,0,0,0" Padding="11,5" Click="RemoveResourcePackage_OnClick" Style="{StaticResource ChromeButtonStyle}" />
+                        <Button x:Name="RemoveResource" Content="Remove" IsEnabled="False" Margin="7,0,0,0" Padding="11,5" Click="RemoveResourcePackage_OnClick" Style="{StaticResource ChromeButtonStyle}" />
                     </StackPanel>
                 </StackPanel>
 
                 <Border Background="#111E29" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="3" Padding="12">
                     <StackPanel>
-                        <TextBlock Text="RESERVED ROW ID RANGES" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Bold" />
-                        <TextBlock Margin="0,4,0,11" Foreground="{StaticResource MutedTextBrush}" FontSize="10" TextWrapping="Wrap"
+                        <TextBlock FontFamily="{StaticResource HeaderFont}" Text="RESERVED ROW ID RANGES" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Normal" />
+                        <TextBlock Margin="0,4,0,11" Foreground="{StaticResource MutedTextBrush}" FontSize="12" TextWrapping="Wrap"
                                    Text="Ranges are inclusive and separate per table. Leave both fields blank when the module will not create rows in that table. PlotPlanet rows share the Planet range." />
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="130" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="24" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <TextBlock Grid.Column="1" Text="Start" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
-                            <TextBlock Grid.Column="3" Text="End" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
-
-                            <TextBlock Grid.Row="1" Text="Cluster" VerticalAlignment="Center" />
-                            <TextBox x:Name="ClusterStartBox" Grid.Row="1" Grid.Column="1" Margin="0,3" Padding="6,4" />
-                            <TextBlock Grid.Row="1" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <TextBox x:Name="ClusterEndBox" Grid.Row="1" Grid.Column="3" Margin="0,3" Padding="6,4" />
-
-                            <TextBlock Grid.Row="2" Text="System" VerticalAlignment="Center" />
-                            <TextBox x:Name="SystemStartBox" Grid.Row="2" Grid.Column="1" Margin="0,3" Padding="6,4" />
-                            <TextBlock Grid.Row="2" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <TextBox x:Name="SystemEndBox" Grid.Row="2" Grid.Column="3" Margin="0,3" Padding="6,4" />
-
-                            <TextBlock Grid.Row="3" Text="Planet / PlotPlanet" VerticalAlignment="Center" />
-                            <TextBox x:Name="PlanetStartBox" Grid.Row="3" Grid.Column="1" Margin="0,3" Padding="6,4" />
-                            <TextBlock Grid.Row="3" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <TextBox x:Name="PlanetEndBox" Grid.Row="3" Grid.Column="3" Margin="0,3" Padding="6,4" />
-
-                            <TextBlock Grid.Row="4" Text="Map" VerticalAlignment="Center" />
-                            <TextBox x:Name="MapStartBox" Grid.Row="4" Grid.Column="1" Margin="0,3" Padding="6,4" />
-                            <TextBlock Grid.Row="4" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <TextBox x:Name="MapEndBox" Grid.Row="4" Grid.Column="3" Margin="0,3" Padding="6,4" />
-
-                            <TextBlock Grid.Row="5" Text="Relay" VerticalAlignment="Center" />
-                            <TextBox x:Name="RelayStartBox" Grid.Row="5" Grid.Column="1" Margin="0,3" Padding="6,4" />
-                            <TextBlock Grid.Row="5" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            <TextBox x:Name="RelayEndBox" Grid.Row="5" Grid.Column="3" Margin="0,3" Padding="6,4" />
-                        </Grid>
+                        <controls:ReservationGrid x:Name="Ranges"/>
                     </StackPanel>
                 </Border>
             </StackPanel>

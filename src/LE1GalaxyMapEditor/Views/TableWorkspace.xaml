@@ -1,0 +1,161 @@
+<UserControl x:Class="LE1GalaxyMapEditor.Views.TableWorkspace"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls">
+    <UserControl.Resources>
+        <Style x:Key="TwoDaCellBaseStyle" TargetType="DataGridCell">
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Background" Value="{StaticResource InputBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="SnapsToDevicePixels" Value="True" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Style.Triggers>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Background" Value="#29485B" />
+                    <Setter Property="Foreground" Value="White" />
+                </Trigger>
+                <Trigger Property="IsReadOnly" Value="True">
+                    <Setter Property="Foreground" Value="#B9CDDF" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="TwoDaCellTextStyle" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridCell}}" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Padding" Value="9,5" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+
+        <Style x:Key="TwoDaCellEditorStyle" TargetType="TextBox">
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Background" Value="#132838" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="SelectionBrush" Value="{StaticResource AccentDimBrush}" />
+        </Style>
+
+        <Style x:Key="TwoDaColumnHeaderStyle" TargetType="DataGridColumnHeader">
+            <Setter Property="Foreground" Value="#C8D7E1" />
+            <Setter Property="Background" Value="#142331" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,1,1" />
+            <Setter Property="Padding" Value="9,10" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48"/>
+            <RowDefinition Height="50"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="42"/>
+        </Grid.RowDefinitions>
+        <DockPanel Background="{StaticResource NavBar}" LastChildFill="False">
+            <TextBlock Text="GalaxyMap" Style="{StaticResource SectionTitle}" Margin="16,0,18,0"/>
+            <Button x:Name="MapButton" DockPanel.Dock="Right" Content="Show on map  ↗" IsEnabled="False" Margin="10,0,16,0"
+                    VerticalAlignment="Center" Click="Map_Click" ToolTip="Inspect the selected row on the map (Ctrl+J)"/>
+            <Button x:Name="TlkButton" DockPanel.Dock="Right" VerticalAlignment="Center" Content="Edit TLK" IsEnabled="{Binding HasActiveModule}"
+                    Click="Tlk_Click" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True" ToolTip="Edit this StrRef in the active module’s GlobalTlk"/>
+            <ItemsControl ItemsSource="{Binding TableViewer.Tabs}" VerticalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Button Content="{Binding Label}"
+                                Command="{Binding SelectCommand}"
+                                Padding="13,6"
+                                Margin="0,0,5,0">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource QuietButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                            <Setter Property="Background" Value="{StaticResource AccentDimBrush}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                                            <Setter Property="Foreground" Value="White" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DockPanel>
+        <DockPanel Grid.Row="1" LastChildFill="False" Margin="16,0">
+            <controls:SearchBox x:Name="RowSearch" Width="275" Hint="Find a value, module or #row"
+                                Text="{Binding TableViewer.Search, UpdateSourceTrigger=PropertyChanged}"/>
+            <CheckBox Content="Staged" Margin="18,0" VerticalAlignment="Center" IsChecked="{Binding TableViewer.StagedOnly}" ToolTip="Rows with uncommitted effective cell values"/>
+            <CheckBox Content="Overrides" VerticalAlignment="Center" IsChecked="{Binding TableViewer.OverridesOnly}" ToolTip="Rows supplied by multiple mounted layers"/>
+            <TextBlock Text="{Binding TableViewer.ResultCount}" Foreground="{StaticResource MutedTextBrush}" Margin="18,0" VerticalAlignment="Center"/>
+            <Button x:Name="GoToColumn" Content="Go" DockPanel.Dock="Right" Padding="10,5" Margin="5,0,0,0" Click="Column_Click" VerticalAlignment="Center"/>
+            <controls:SearchBox x:Name="ColumnSearch" DockPanel.Dock="Right" Width="205" Hint="Jump to column" KeyDown="Column_KeyDown"
+                                ToolTip="Type a column name and press Enter. Repeat to cycle through matches."/>
+        </DockPanel>
+        <DataGrid x:Name="TableGrid"
+                  Grid.Row="2"
+                  ItemsSource="{Binding TableViewer.VisibleRows}"
+                  Background="{StaticResource AppBackgroundBrush}"
+                  Foreground="{StaticResource TextBrush}"
+                  BorderThickness="0"
+                  HeadersVisibility="Column"
+                  ColumnHeaderStyle="{StaticResource TwoDaColumnHeaderStyle}"
+                  RowHeaderWidth="0"
+                  RowHeight="30"
+                  GridLinesVisibility="None"
+                  AutoGenerateColumns="False"
+                  CanUserAddRows="False"
+                  CanUserDeleteRows="False"
+                  CanUserReorderColumns="False"
+                  CanUserResizeColumns="True"
+                  CanUserResizeRows="False"
+                  CanUserSortColumns="False"
+                  SelectionMode="Extended"
+                  SelectionUnit="Cell"
+                  ClipboardCopyMode="ExcludeHeader"
+                  EnableRowVirtualization="True"
+                  EnableColumnVirtualization="True"
+                  VirtualizingPanel.IsVirtualizing="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  ScrollViewer.CanContentScroll="True"
+                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                  BeginningEdit="TableGrid_OnBeginningEdit"
+                  CellEditEnding="TableGrid_OnCellEditEnding"
+                  PreviewMouseWheel="TableGrid_OnPreviewMouseWheel"
+                  SelectedCellsChanged="Selection_Changed"
+                  CurrentCellChanged="CurrentCell_Changed">
+            <DataGrid.RowStyle>
+                <Style TargetType="DataGridRow">
+                    <Setter Property="Background" Value="{StaticResource InputBrush}" />
+                    <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+                    <Setter Property="BorderThickness" Value="0" />
+                    <Setter Property="SnapsToDevicePixels" Value="True" />
+                </Style>
+            </DataGrid.RowStyle>
+        </DataGrid>
+        <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
+                    Visibility="{Binding TableViewer.NoMatches, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock Text="No matching rows" FontSize="16" Foreground="{StaticResource MutedTextBrush}"/>
+            <Button Content="Clear filters" Click="Clear_Click" Margin="0,10,0,0"/>
+        </StackPanel>
+        <Border Grid.Row="3" Background="{StaticResource PanelBrush}" Padding="16,0" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0">
+            <DockPanel VerticalAlignment="Center">
+                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource MutedTextBrush}" Margin="15,0,0,0"
+                           Text="{Binding TableViewer.ColumnCount, StringFormat={}{0} columns    ·    Shift + wheel to scroll}"/>
+                <TextBlock x:Name="CellDetail" TextTrimming="CharacterEllipsis" Foreground="{StaticResource SecondaryBrush}"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>

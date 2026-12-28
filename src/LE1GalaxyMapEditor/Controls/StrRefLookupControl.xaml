@@ -49,17 +49,20 @@
         <Popup IsOpen="{Binding IsChecked, ElementName=LookupButton}"
                PlacementTarget="{Binding ElementName=LookupButton}"
                Placement="Bottom" StaysOpen="False" AllowsTransparency="True">
-            <Border Width="390" MaxHeight="330" Margin="0,4,0,0" Padding="12"
+            <Border Width="390" MaxHeight="410" Margin="0,4,0,0" Padding="12"
                     Background="#111E29" BorderBrush="{StaticResource AccentBrush}"
                     BorderThickness="1" CornerRadius="3">
                 <StackPanel>
                     <TextBlock x:Name="StateText" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" />
                     <TextBox x:Name="ValueText" Margin="0,8,0,7" Padding="7"
                              IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"
-                             MaxHeight="230" VerticalScrollBarVisibility="Auto"
+                             MaxHeight="205" VerticalScrollBarVisibility="Auto"
                              HorizontalScrollBarVisibility="Disabled" />
                     <TextBlock x:Name="ContextText" Foreground="{StaticResource MutedTextBrush}"
-                               FontSize="10" TextWrapping="Wrap" />
+                               FontSize="11" TextWrapping="Wrap" />
+                    <Button x:Name="EditButton" Content="Edit in active DLC…" Margin="0,10,0,0"
+                            Style="{StaticResource PrimaryButtonStyle}" Click="Edit_Click"
+                            ToolTip="Add or change this StrRef in the active module’s GlobalTlk PCC"/>
                 </StackPanel>
             </Border>
         </Popup>

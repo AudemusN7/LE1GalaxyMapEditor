@@ -503,7 +503,7 @@ internal static partial class Program
         {
             var targetRequests = 0;
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 (_, modules) =>
                 {
@@ -549,7 +549,7 @@ internal static partial class Program
             var allowCommit = false;
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 (_, modules) => modules.Single(),
                 confirmAction: _ => true,
@@ -616,7 +616,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 (_, modules) => modules.Single(module => !module.IsReadOnly));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");

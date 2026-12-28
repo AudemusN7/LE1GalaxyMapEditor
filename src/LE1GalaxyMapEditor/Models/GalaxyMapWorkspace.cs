@@ -51,18 +51,6 @@ public sealed class GalaxyMapWorkspace
 
     public void Mount(GalaxyMapLayer layer) => Mount(layer, recompose: true);
 
-    /// <summary>Mounts several layers and composes once after the complete load-order stack is present.</summary>
-    public void MountRange(IEnumerable<GalaxyMapLayer> layers)
-    {
-        ArgumentNullException.ThrowIfNull(layers);
-        foreach (var layer in layers)
-        {
-            Mount(layer, recompose: false);
-        }
-
-        Recompose();
-    }
-
     public bool Unmount(GalaxyMapModule module)
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -126,16 +114,13 @@ public sealed class GalaxyMapWorkspace
         return layer;
     }
 
-    public GalaxyMapRow? Resolve(GalaxyMapRowKey key) => key.Table switch
-    {
-        GalaxyMapTable.Cluster => EffectiveDocument.ClustersByRowId.GetValueOrDefault(key.RowId),
-        GalaxyMapTable.System => EffectiveDocument.SystemsByRowId.GetValueOrDefault(key.RowId),
-        GalaxyMapTable.Planet => EffectiveDocument.PlanetsByRowId.GetValueOrDefault(key.RowId),
-        GalaxyMapTable.PlotPlanet => EffectiveDocument.PlotPlanetsByRowId.GetValueOrDefault(key.RowId),
-        GalaxyMapTable.Map => EffectiveDocument.MapsByRowId.GetValueOrDefault(key.RowId),
-        GalaxyMapTable.Relay => EffectiveDocument.Relays.FirstOrDefault(row => row.RowId == key.RowId),
-        _ => throw new ArgumentOutOfRangeException(nameof(key), key, null)
-    };
+    public GalaxyMapRow? Resolve(GalaxyMapRowKey key) => EffectiveDocument.Resolve(key);
+
+    internal bool HasOtherInstance(GalaxyMapRowKey key, GalaxyMapModule module) =>
+        GetOverrideChain(key).Any(row => !string.Equals(row.Origin?.ModuleTag, module.Tag, StringComparison.OrdinalIgnoreCase));
+
+    internal GalaxyMapRowOrigin OriginFor(GalaxyMapRowKey key, GalaxyMapModule module) =>
+        new(module, HasOtherInstance(key, module));
 
     public IReadOnlyList<GalaxyMapRow> GetOverrideChain(GalaxyMapRowKey key)
         => _overrideChains.GetValueOrDefault(key) ?? Array.Empty<GalaxyMapRow>();
@@ -189,43 +174,39 @@ public static class GalaxyMapComposer
 
         var layers = new[] { baseLayer }.Concat(moduleLayers).ToArray();
         var document = new GalaxyMapDocument { SourceFolder = DescribeSources(layers) };
-        var chains = new Dictionary<GalaxyMapRowKey, List<GalaxyMapRow>>();
+        var chains = new Dictionary<GalaxyMapRowKey, IReadOnlyList<GalaxyMapRow>>();
 
         foreach (var table in Enum.GetValues<GalaxyMapTable>())
         {
-            var effective = new Dictionary<int, GalaxyMapRow>();
-            var lowerLayerIds = new HashSet<int>();
+            var byId = new Dictionary<int, List<GalaxyMapRow>>();
             foreach (var layer in layers)
             {
+                var added = new GalaxyMapRowOrigin(layer.Module, OverridesLowerLayer: false);
+                var overridden = new GalaxyMapRowOrigin(layer.Module, OverridesLowerLayer: true);
                 foreach (var row in layer.Rows(table))
                 {
-                    var overridesLowerLayer = lowerLayerIds.Contains(row.RowId);
-                    row.Origin = new GalaxyMapRowOrigin(layer.Module, overridesLowerLayer);
-                    var key = row.Key;
-                    if (!chains.TryGetValue(key, out var chain))
+                    if (!byId.TryGetValue(row.RowId, out var chain))
                     {
-                        chain = [];
-                        chains[key] = chain;
+                        byId[row.RowId] = chain = new List<GalaxyMapRow>(1);
                     }
 
+                    // Only a different layer can be overridden. Duplicates in
+                    // one physical table remain visible to the validator.
+                    row.Origin = chain.Count > 0 && !ReferenceEquals(chain[0].Origin?.Module, layer.Module)
+                        ? overridden : added;
                     chain.Add(row);
-                    effective[row.RowId] = row;
                 }
-
-                lowerLayerIds.UnionWith(layer.Rows(table).Select(row => row.RowId));
             }
 
-            foreach (var physicalRow in effective.Values.OrderBy(row => row.RowId))
+            foreach (var (id, chain) in byId.OrderBy(pair => pair.Key))
             {
-                AddEffectiveRow(document, GalaxyMapRowCloner.Clone(physicalRow));
+                chains.Add(new GalaxyMapRowKey(table, id), chain.AsReadOnly());
+                AddEffectiveRow(document, GalaxyMapRowCloner.Clone(chain[^1]));
             }
         }
 
         document.RebuildRelationships();
-        var readOnlyChains = chains.ToDictionary(
-            pair => pair.Key,
-            pair => (IReadOnlyList<GalaxyMapRow>)pair.Value.ToArray());
-        return new GalaxyMapCompositionResult(document, readOnlyChains);
+        return new GalaxyMapCompositionResult(document, chains);
     }
 
     private static void AddEffectiveRow(GalaxyMapDocument document, GalaxyMapRow row)

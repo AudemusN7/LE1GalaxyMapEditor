@@ -1,46 +1,31 @@
 using System.ComponentModel;
-using System.Collections.Concurrent;
-using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using LE1GalaxyMapEditor.Infrastructure;
 using LE1GalaxyMapEditor.Models;
-using LE1GalaxyMapEditor.Rendering;
 using LE1GalaxyMapEditor.Services;
 using LE1GalaxyMapEditor.ViewModels;
 
 namespace LE1GalaxyMapEditor.Views;
 
+public sealed class IsDesignerTarget : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
+        values is [PlanetAppearancePreset preset, GalaxyMapRowKey key, string module] &&
+        preset.PlanetKey == key && string.Equals(preset.ModuleTag, module, StringComparison.OrdinalIgnoreCase);
+
+    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 public partial class PlanetDesignerWindow : Window
 {
-    private readonly DispatcherTimer _previewTimer;
-    private readonly DispatcherTimer _resizeTimer;
-    private readonly Stopwatch _animationClock = new();
-    private readonly PlanetDesignerWindowDiagnostics _diagnostics = new();
-    private readonly ConcurrentDictionary<string, PlanetPreviewTextureSource> _previewTextureSources =
-        new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, byte> _pendingPreviewTextures =
-        new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, byte> _unavailablePreviewTextures =
-        new(StringComparer.OrdinalIgnoreCase);
-    private PlanetPreviewRenderer? _renderer;
-    private WriteableBitmap? _previewBitmap;
-    private byte[]? _previewPixels;
-    private DispatcherOperation? _scheduledPreview;
-    private double _accumulatedAnimationTime;
-    private double _lastClockTime;
-    private int _renderWidth;
-    private int _renderHeight;
-    private bool _allowClose;
-    private bool _closed;
-    private bool _initializingRenderer;
-    private bool _rendering;
     private PlanetAppearancePreset? _mouseNavigatedPreset;
     private bool _restoringPresetSelection;
 
@@ -49,26 +34,15 @@ public partial class PlanetDesignerWindow : Window
         InitializeComponent();
         DataContext = viewModel;
         DarkTitleBar.Apply(this);
-        _previewTimer = new DispatcherTimer(DispatcherPriority.Render);
-        _previewTimer.Tick += PreviewTimer_OnTick;
-        _resizeTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(180)
-        };
-        _resizeTimer.Tick += ResizeTimer_OnTick;
-        viewModel.PreviewRequested += ViewModel_OnPreviewRequested;
-        viewModel.PropertyChanged += ViewModel_OnPropertyChanged;
-        UpdatePerformanceMode();
-        Loaded += Window_OnLoaded;
-        Closed += Window_OnClosed;
-        Activated += Window_OnPreviewActivityChanged;
-        Deactivated += Window_OnPreviewActivityChanged;
-        StateChanged += Window_OnPreviewActivityChanged;
-        IsVisibleChanged += Window_OnVisibilityChanged;
+        Preview.Attach(this, viewModel);
+        AttachTemplatePreviews();
+        Activated += (_, _) => ViewModel.RefreshModuleAvailability();
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
     }
 
     public PlanetDesignerViewModel ViewModel => (PlanetDesignerViewModel)DataContext;
-    public PlanetDesignerWindowDiagnostics Diagnostics => _diagnostics;
+    public PlanetDesignerWindowDiagnostics Diagnostics => Preview.Diagnostics;
 
     /// <summary>
     /// Measures the expensive expanded preset tree before an HWND is made visible,
@@ -91,412 +65,6 @@ public partial class PlanetDesignerWindow : Window
             content.Arrange(new Rect(0, 0, layoutWidth, layoutHeight));
             content.UpdateLayout();
         }
-    }
-
-    private void Window_OnLoaded(object sender, RoutedEventArgs eventArgs) =>
-        Dispatcher.BeginInvoke(InitializeRenderer, DispatcherPriority.ContextIdle);
-
-    private void Window_OnClosed(object? sender, EventArgs eventArgs)
-    {
-        _closed = true;
-        _previewTimer.Stop();
-        _resizeTimer.Stop();
-        _animationClock.Stop();
-        AbortScheduledPreview();
-        ViewModel.PreviewRequested -= ViewModel_OnPreviewRequested;
-        ViewModel.PropertyChanged -= ViewModel_OnPropertyChanged;
-        if (_renderer is { } renderer)
-        {
-            DisposeRenderer(renderer);
-        }
-        _renderer = null;
-        _previewBitmap = null;
-        _previewPixels = null;
-    }
-
-    private void Window_OnPreviewActivityChanged(object? sender, EventArgs eventArgs) =>
-        UpdatePreviewActivity();
-
-    private void Window_OnVisibilityChanged(object sender, DependencyPropertyChangedEventArgs eventArgs) =>
-        UpdatePreviewActivity();
-
-    private void ViewModel_OnPreviewRequested(object? sender, EventArgs eventArgs)
-    {
-        _diagnostics.RecordPreviewRequest();
-        SchedulePreview();
-    }
-
-    private void ViewModel_OnPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
-    {
-        if (eventArgs.PropertyName == nameof(PlanetDesignerViewModel.PerformanceMode))
-        {
-            UpdatePerformanceMode();
-        }
-    }
-
-    private async void InitializeRenderer()
-    {
-        if (_renderer is not null || _initializingRenderer || _closed)
-        {
-            return;
-        }
-
-        _initializingRenderer = true;
-        _diagnostics.RecordRendererInitializationStarted();
-        var target = GetPreviewResolution();
-        var initialKey = ViewModel.PlanetKey;
-        var material = ViewModel.CreateRenderMaterial();
-        var options = ViewModel.CreatePreviewOptions();
-        try
-        {
-            if (!await CachePreviewTextureSourcesAsync(material) || _closed)
-            {
-                return;
-            }
-
-            var initialized = await Task.Run(() =>
-            {
-                var renderer = new PlanetPreviewRenderer(
-                    target.Width,
-                    target.Height,
-                    materialTextureResolver: name => _previewTextureSources.GetValueOrDefault(name));
-                try
-                {
-                    return (Renderer: renderer, Frame: renderer.Render(material, options, 0));
-                }
-                catch
-                {
-                    DisposeRenderer(renderer);
-                    throw;
-                }
-            });
-
-            _diagnostics.RecordRendererInitializationCompleted();
-            if (_closed)
-            {
-                DisposeRenderer(initialized.Renderer);
-                return;
-            }
-
-            _renderer = initialized.Renderer;
-            _renderWidth = target.Width;
-            _renderHeight = target.Height;
-            _previewBitmap = new WriteableBitmap(
-                _renderWidth, _renderHeight, 96, 96, PixelFormats.Bgra32, null);
-            _previewPixels = CreatePreviewBuffer(_renderWidth, _renderHeight);
-            PresentFrame(initialized.Frame);
-
-            var currentTarget = GetPreviewResolution();
-            if (currentTarget.Width != _renderWidth || currentTarget.Height != _renderHeight)
-            {
-                ResizeRendererToViewport();
-            }
-            else if (initialKey != ViewModel.PlanetKey)
-            {
-                RenderPreview();
-            }
-
-            UpdatePreviewActivity(scheduleCurrentFrame: false);
-        }
-        catch (Exception exception)
-        {
-            _diagnostics.RecordRendererInitializationFailure();
-            ViewModel.SetPreviewError($"Planet preview could not be initialised: {exception.Message}");
-        }
-        finally
-        {
-            _initializingRenderer = false;
-        }
-    }
-
-    private void PreviewHost_OnSizeChanged(object sender, SizeChangedEventArgs eventArgs)
-    {
-        if (!IsLoaded || !IsPreviewActive)
-        {
-            return;
-        }
-        _resizeTimer.Stop();
-        _resizeTimer.Start();
-    }
-
-    private void ResizeTimer_OnTick(object? sender, EventArgs eventArgs)
-    {
-        _resizeTimer.Stop();
-        ResizeRendererToViewport();
-    }
-
-    private bool ResizeRendererToViewport()
-    {
-        if (_renderer is null)
-        {
-            return false;
-        }
-
-        var target = GetPreviewResolution();
-        var width = target.Width;
-        var height = target.Height;
-        if (width == _renderWidth && height == _renderHeight)
-        {
-            return false;
-        }
-
-        _renderer.Resize(width, height);
-        _previewBitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
-        _previewPixels = CreatePreviewBuffer(width, height);
-        _renderWidth = width;
-        _renderHeight = height;
-        RenderPreview();
-        return true;
-    }
-
-    private PlanetPreviewPixelSize GetPreviewResolution()
-    {
-        var dpi = VisualTreeHelper.GetDpi(PreviewHost);
-        return PlanetPreviewResolution.Fit16By9(
-            PreviewHost.ActualWidth,
-            PreviewHost.ActualHeight,
-            dpi.DpiScaleX,
-            dpi.DpiScaleY);
-    }
-
-    private bool IsPreviewActive =>
-        !_closed && IsVisible && WindowState != WindowState.Minimized &&
-        (IsActive || OwnedWindows.Cast<Window>().Any(window =>
-            window.IsVisible && window is ColorPickerWindow or HdrColorPickerWindow));
-
-    private void UpdatePreviewActivity(bool scheduleCurrentFrame = true)
-    {
-        if (!IsPreviewActive)
-        {
-            _previewTimer.Stop();
-            _resizeTimer.Stop();
-            _animationClock.Stop();
-            AbortScheduledPreview();
-            return;
-        }
-
-        if (_renderer is null || _previewBitmap is null || _previewPixels is null)
-        {
-            return;
-        }
-
-        if (!_animationClock.IsRunning)
-        {
-            _animationClock.Start();
-            _lastClockTime = _animationClock.Elapsed.TotalSeconds;
-        }
-
-        var resized = ResizeRendererToViewport();
-        _previewTimer.Start();
-        if (scheduleCurrentFrame && !resized)
-        {
-            SchedulePreview();
-        }
-    }
-
-    private static byte[] CreatePreviewBuffer(int width, int height) =>
-        new byte[checked(width * height * 4)];
-
-    private void AbortScheduledPreview()
-    {
-        _scheduledPreview?.Abort();
-        _scheduledPreview = null;
-    }
-
-    private void SchedulePreview()
-    {
-        if (!IsPreviewActive || _renderer is null || _previewBitmap is null ||
-            _previewPixels is null || _scheduledPreview is not null)
-        {
-            return;
-        }
-
-        _diagnostics.RecordScheduledPreviewOperation();
-        _scheduledPreview = Dispatcher.BeginInvoke(() =>
-        {
-            _scheduledPreview = null;
-            _diagnostics.RecordScheduledPreviewDispatch();
-            RenderPreview();
-        }, DispatcherPriority.Render);
-    }
-
-    private void PreviewTimer_OnTick(object? sender, EventArgs eventArgs)
-    {
-        if (!IsPreviewActive)
-        {
-            return;
-        }
-
-        _diagnostics.RecordTimerTick();
-        RenderPreview();
-    }
-
-    private void RenderPreview()
-    {
-        if (!IsPreviewActive)
-        {
-            return;
-        }
-
-        _diagnostics.RecordRenderAttempt();
-        if (_renderer is null || _previewBitmap is null || _previewPixels is null)
-        {
-            _diagnostics.RecordRenderSkipUnavailable();
-            return;
-        }
-        if (_rendering)
-        {
-            _diagnostics.RecordRenderSkipBusy();
-            return;
-        }
-        try
-        {
-            _rendering = true;
-            var now = _animationClock.Elapsed.TotalSeconds;
-            _accumulatedAnimationTime += (now - _lastClockTime) * ViewModel.CloudSpeed;
-            _lastClockTime = now;
-
-            var material = ViewModel.CreateRenderMaterial();
-            _ = CachePreviewTextureSourcesAsync(material);
-            var frame = _renderer.Render(
-                material,
-                ViewModel.CreatePreviewOptions(),
-                _previewPixels,
-                (float)_accumulatedAnimationTime);
-            PresentFrame(frame);
-        }
-        catch (Exception exception)
-        {
-            ViewModel.SetPreviewError($"Planet preview could not be rendered: {exception.Message}");
-        }
-        finally
-        {
-            _rendering = false;
-        }
-    }
-
-    private void PresentFrame(PlanetPreviewFrame frame)
-    {
-        if (_previewBitmap is null)
-        {
-            return;
-        }
-
-        _previewBitmap.WritePixels(
-            new Int32Rect(0, 0, frame.Width, frame.Height),
-            frame.BgraPixels,
-            frame.Width * 4,
-            0);
-        ViewModel.SetPreview(_previewBitmap, frame.RenderTime, frame.MissingTextures);
-        _diagnostics.RecordFramePresented();
-    }
-
-    private async Task<bool> CachePreviewTextureSourcesAsync(PlanetRenderMaterial material)
-    {
-        var activeReferences = PreviewTextureReferences(material).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var obsolete in _previewTextureSources.Keys.Where(key => !activeReferences.Contains(key)))
-        {
-            _previewTextureSources.TryRemove(obsolete, out _);
-        }
-        foreach (var obsolete in _unavailablePreviewTextures.Keys.Where(key => !activeReferences.Contains(key)))
-        {
-            _unavailablePreviewTextures.TryRemove(obsolete, out _);
-        }
-        var missingReferences = activeReferences.Where(reference =>
-                !_previewTextureSources.ContainsKey(reference) &&
-                !_unavailablePreviewTextures.ContainsKey(reference) &&
-                _pendingPreviewTextures.TryAdd(reference, 0))
-            .ToArray();
-        if (missingReferences.Length == 0)
-        {
-            return true;
-        }
-
-        IReadOnlyDictionary<string, PlanetPreviewTextureSource> resolved;
-        try
-        {
-            var viewModel = ViewModel;
-            resolved = await Task.Run(() => viewModel.ResolvePreviewTextures(missingReferences));
-        }
-        catch (Exception exception)
-        {
-            foreach (var reference in missingReferences)
-            {
-                _pendingPreviewTextures.TryRemove(reference, out _);
-            }
-            if (!_closed)
-            {
-                ViewModel.SetPreviewError(
-                    $"Planet textures could not be loaded: {exception.GetBaseException().Message}");
-            }
-            return false;
-        }
-
-        if (_closed)
-        {
-            return false;
-        }
-        foreach (var reference in missingReferences)
-        {
-            _pendingPreviewTextures.TryRemove(reference, out _);
-            if (resolved.TryGetValue(reference, out var source))
-            {
-                _previewTextureSources[reference] = source;
-                _unavailablePreviewTextures.TryRemove(reference, out _);
-            }
-            else
-            {
-                _previewTextureSources.TryRemove(reference, out _);
-                _unavailablePreviewTextures[reference] = 0;
-            }
-        }
-        SchedulePreview();
-        return true;
-    }
-
-    private static IReadOnlyList<string> PreviewTextureReferences(PlanetRenderMaterial material)
-        => new[]
-            {
-                material.NormalMap,
-                material.CityEmissive,
-                material.ContinentMask01,
-                material.ContinentMask02,
-                material.ContinentTexture,
-                material.OceanTexture,
-                material.AtmosphereMaster,
-                "BIOA_GXM10_T.GXM_PlanetNormal01",
-                "BIOA_GXM10_T.GXM_ContinentMask02",
-                "BIOA_GXM10_T.GXM_ContinentMask01",
-                "BIOA_GXM10_T.GXM_DiffuseMask01",
-                "BIOA_GXM10_T.GXM_Atmosphere01",
-                "BIOA_GXM10_T.GXM_CoronaGradient"
-            }
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-    private void DisposeRenderer(PlanetPreviewRenderer renderer)
-    {
-        renderer.Dispose();
-        _diagnostics.RecordRendererDisposal();
-    }
-
-    private void UpdatePerformanceMode()
-    {
-        _previewTimer.Interval = ViewModel.PerformanceMode
-            ? TimeSpan.FromMilliseconds(1000.0 / 60)
-            : TimeSpan.FromMilliseconds(100);
-        RenderOptions.SetBitmapScalingMode(
-            PreviewImage,
-            ViewModel.PerformanceMode ? BitmapScalingMode.LowQuality : BitmapScalingMode.HighQuality);
-        SchedulePreview();
-    }
-
-    private void ResetClouds_OnClick(object sender, RoutedEventArgs eventArgs)
-    {
-        _accumulatedAnimationTime = 0;
-        _lastClockTime = _animationClock.Elapsed.TotalSeconds;
-        RenderPreview();
     }
 
     private void LinkModuleTexture_OnClick(object sender, RoutedEventArgs eventArgs)
@@ -659,7 +227,26 @@ public partial class PlanetDesignerWindow : Window
         }
     }
 
+    private void CopyDraft_OnClick(object sender, RoutedEventArgs e) => ViewModel.CopyDraft();
+
     private void PasteAppearance_OnClick(object sender, RoutedEventArgs eventArgs) => ViewModel.PasteAppearance();
+
+    private void ResetDraft_OnClick(object sender, RoutedEventArgs e) => ViewModel.ResetDraft();
+
+    private void ResetField_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: PlanetAppearanceFieldViewModel field })
+            ViewModel.ResetField(field);
+    }
+
+    private void DeleteTemplate_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (TemplateList.SelectedItem is not PlanetAppearanceTemplate template) return;
+        var dialog = new ConfirmationWindow("Delete template", $"Delete “{template.Name}” from your personal templates?",
+            "Delete", "Keep template") { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.Choice == ConfirmationChoice.Primary) ViewModel.DeleteTemplateCommand.Execute(template);
+    }
 
     private void TemplateList_OnMouseDoubleClick(object sender, MouseButtonEventArgs eventArgs)
     {
@@ -748,9 +335,12 @@ public partial class PlanetDesignerWindow : Window
 
     private void Close_OnClick(object sender, RoutedEventArgs eventArgs) => Close();
 
-    private void Window_OnClosing(object? sender, CancelEventArgs eventArgs)
+    private void Window_OnClosing(object? sender, CancelEventArgs eventArgs) =>
+        eventArgs.Cancel = !ConfirmClose();
+
+    internal bool ConfirmClose()
     {
-        if (_allowClose || (!ViewModel.IsDirty && !ViewModel.IsNewPlanet)) return;
+        if (!ViewModel.IsDirty && !ViewModel.IsNewPlanet) return true;
         var dialog = new ConfirmationWindow(
             "Unapplied Planet appearance",
             "Apply this Planet appearance before closing the designer?",
@@ -758,39 +348,44 @@ public partial class PlanetDesignerWindow : Window
             "Discard",
             "Cancel") { Owner = this };
         dialog.ShowDialog();
-        switch (dialog.Choice)
-        {
-            case ConfirmationChoice.Primary when ViewModel.TryApply():
-            case ConfirmationChoice.Secondary:
-                _allowClose = true;
-                break;
-            default:
-                eventArgs.Cancel = true;
-                break;
-        }
+        return dialog.Choice == ConfirmationChoice.Secondary ||
+               dialog.Choice == ConfirmationChoice.Primary && ViewModel.TryApply();
     }
 
     private void Window_OnPreviewKeyDown(object sender, KeyEventArgs eventArgs)
     {
-        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && eventArgs.Key == Key.S)
+        var modifiers = Keyboard.Modifiers;
+        var searchFocused = PresetSearch.IsKeyboardFocused || ParameterSearch.IsKeyboardFocused;
+        if (eventArgs.Key == Key.Escape)
         {
-            if (ViewModel.ApplyCommand.CanExecute(null)) ViewModel.ApplyCommand.Execute(null);
-            eventArgs.Handled = true;
+            if (Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true } or ComboBoxItem) return;
+            if (searchFocused && Keyboard.FocusedElement is TextBox { Text.Length: > 0 } box) box.Clear();
+            else Close();
         }
-        else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && eventArgs.Key == Key.Z)
+        else if (modifiers == ModifierKeys.Control && eventArgs.Key == Key.B)
         {
-            if (ViewModel.UndoCommand.CanExecute(null)) ViewModel.UndoCommand.Execute(null);
-            eventArgs.Handled = true;
+            Preview.ToggleComparison();
         }
-        else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control) && eventArgs.Key == Key.Y)
+        else if (modifiers == ModifierKeys.Control && eventArgs.Key == Key.F)
         {
-            if (ViewModel.RedoCommand.CanExecute(null)) ViewModel.RedoCommand.Execute(null);
-            eventArgs.Handled = true;
+            ParameterSearch.Focus();
+            ParameterSearch.SelectAll();
         }
-        else if (eventArgs.Key == Key.Escape)
+        else
         {
-            Close();
-            eventArgs.Handled = true;
+            if (!modifiers.HasFlag(ModifierKeys.Control)) return;
+            if (modifiers == ModifierKeys.Control && searchFocused && eventArgs.Key is Key.Z or Key.Y) return;
+            ICommand? command = eventArgs.Key switch
+            {
+                Key.S => ViewModel.ApplyCommand,
+                Key.Z => ViewModel.UndoCommand,
+                Key.Y => ViewModel.RedoCommand,
+                _ => null
+            };
+            if (command is null) return;
+            if (command.CanExecute(null)) command.Execute(null);
+            else if (eventArgs.Key == Key.S) ViewModel.ExplainUnavailableApply();
         }
+        eventArgs.Handled = true;
     }
 }

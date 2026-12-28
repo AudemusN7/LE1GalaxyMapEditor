@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Globalization;
 using System.IO;
 using System.Windows.Media;
 using LE1GalaxyMapEditor.Infrastructure;
@@ -9,310 +8,6 @@ using LE1GalaxyMapEditor.Workflows;
 using LE1GalaxyMapEditor.Workflows.Editing;
 
 namespace LE1GalaxyMapEditor.ViewModels;
-
-public sealed class PlanetAppearanceComponentViewModel : ObservableObject
-{
-    private readonly PlanetAppearance _appearance;
-    private readonly bool _numeric;
-    private readonly bool _textureReference;
-    private readonly Action _changed;
-    private readonly Dictionary<string, string> _textureReferencesByDisplayName =
-        new(StringComparer.OrdinalIgnoreCase);
-    private string _validationError = string.Empty;
-
-    public PlanetAppearanceComponentViewModel(
-        PlanetAppearance appearance,
-        string column,
-        string label,
-        bool numeric,
-        bool textureReference,
-        Action changed)
-    {
-        _appearance = appearance;
-        Column = column;
-        Label = label;
-        _numeric = numeric;
-        _textureReference = textureReference;
-        _changed = changed;
-    }
-
-    public string Column { get; }
-    public string Label { get; }
-    public string RawValue => _appearance[Column];
-    public string Value
-    {
-        get => _textureReference
-            ? PlanetAppearanceCodec.TextureDisplayName(_appearance[Column])
-            : _appearance[Column];
-        set
-        {
-            value ??= string.Empty;
-            var storedValue = _textureReference &&
-                              _textureReferencesByDisplayName.TryGetValue(value.Trim(), out var textureReference)
-                ? textureReference
-                : value;
-            if (string.Equals(RawValue, storedValue, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            _appearance[Column] = storedValue;
-            Validate();
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(NumericValue));
-            _changed();
-        }
-    }
-
-    public double NumericValue
-    {
-        get => PlanetAppearanceCodec.TryParseFloat(Value, out var value) ? value : 0;
-        set => Value = PlanetAppearanceCodec.Format((float)value);
-    }
-
-    public string ValidationError
-    {
-        get => _validationError;
-        private set
-        {
-            if (SetProperty(ref _validationError, value))
-            {
-                OnPropertyChanged(nameof(HasError));
-            }
-        }
-    }
-
-    public bool HasError => ValidationError.Length > 0;
-
-    public void Refresh()
-    {
-        Validate();
-        OnPropertyChanged(nameof(Value));
-        OnPropertyChanged(nameof(NumericValue));
-    }
-
-    public void SetTextureReferences(IEnumerable<string> references)
-    {
-        if (!_textureReference)
-        {
-            return;
-        }
-
-        _textureReferencesByDisplayName.Clear();
-        foreach (var reference in references.Where(value => !string.IsNullOrWhiteSpace(value)))
-        {
-            _textureReferencesByDisplayName[PlanetAppearanceCodec.TextureDisplayName(reference)] = reference;
-        }
-    }
-
-    public void EnsureTextureReference(string reference)
-    {
-        if (!_textureReference || string.IsNullOrWhiteSpace(reference))
-        {
-            return;
-        }
-
-        _textureReferencesByDisplayName[PlanetAppearanceCodec.TextureDisplayName(reference)] = reference;
-    }
-
-    private void Validate()
-    {
-        ValidationError = _numeric && !PlanetAppearanceCodec.TryParseFloat(Value, out _)
-            ? "Enter a finite number using a dot as the decimal separator."
-            : string.Empty;
-    }
-}
-
-public sealed class PlanetAppearanceFieldViewModel : ObservableObject
-{
-    public PlanetAppearanceFieldViewModel(
-        PlanetAppearance appearance,
-        PlanetAppearancePropertyDefinition definition,
-        Action changed)
-        : this(appearance, definition, [], changed)
-    {
-    }
-
-    public PlanetAppearanceFieldViewModel(
-        PlanetAppearance appearance,
-        PlanetAppearancePropertyDefinition definition,
-        IEnumerable<string> additionalTextureOptions,
-        Action changed)
-    {
-        Definition = definition;
-        var numeric = definition.Editor is PlanetAppearanceEditorKind.Scalar or
-            PlanetAppearanceEditorKind.ColorVector or PlanetAppearanceEditorKind.MixerVector;
-        void FieldChanged()
-        {
-            OnPropertyChanged(nameof(ColorBrush));
-            OnPropertyChanged(nameof(ColorSummary));
-            changed();
-        }
-
-        Components = definition.Columns.Select((column, index) => new PlanetAppearanceComponentViewModel(
-            appearance,
-            column,
-            definition.Columns.Count == 1
-                ? definition.DisplayName
-                : definition.ComponentLabels?.ElementAtOrDefault(index) ?? "RGBA"[index].ToString(),
-            numeric,
-            definition.Editor == PlanetAppearanceEditorKind.Texture,
-            FieldChanged)).ToArray();
-        VisibleComponents = Editor == PlanetAppearanceEditorKind.MixerVector
-            ? Components.Take(definition.ComponentLabels?.Count ?? 3).ToArray()
-            : Components;
-        TextureOptions = [];
-        RefreshTextureOptions(additionalTextureOptions);
-    }
-
-    public PlanetAppearancePropertyDefinition Definition { get; }
-    public string DisplayName => Definition.DisplayName;
-    public string Description => Definition.Description;
-    public PlanetAppearanceEditorKind Editor => Definition.Editor;
-    public IReadOnlyList<PlanetAppearanceComponentViewModel> Components { get; }
-    public IReadOnlyList<PlanetAppearanceComponentViewModel> VisibleComponents { get; }
-    public ObservableCollection<string> TextureOptions { get; }
-    public PlanetAppearanceComponentViewModel Primary => Components[0];
-    public double Minimum => Definition.Minimum ?? 0;
-    public double Maximum => Definition.Maximum ?? 1;
-    public double Step => Definition.Step ?? 0.01;
-    public bool IsScalar => Editor == PlanetAppearanceEditorKind.Scalar;
-    public bool IsShader => Editor == PlanetAppearanceEditorKind.Shader;
-    public bool IsTexture => Editor == PlanetAppearanceEditorKind.Texture;
-    public bool IsPackedColor => Editor == PlanetAppearanceEditorKind.PackedColor;
-    public bool IsColorVector => Editor == PlanetAppearanceEditorKind.ColorVector;
-    public bool IsMixer => Editor == PlanetAppearanceEditorKind.MixerVector;
-    public bool HasError => Components.Any(component => component.HasError);
-    public Brush ColorBrush => new SolidColorBrush(GetDisplayColor());
-    public string ColorSummary
-    {
-        get
-        {
-            var color = GetColorValues();
-            var display = GetDisplayColor();
-            var intensity = Math.Max(color[0], Math.Max(color[1], color[2]));
-            return IsPackedColor
-                ? $"#{display.A:X2}{display.R:X2}{display.G:X2}{display.B:X2}"
-                : $"#{display.R:X2}{display.G:X2}{display.B:X2}  x{intensity:0.###}";
-        }
-    }
-
-    public void Refresh()
-    {
-        if (IsTexture && !string.IsNullOrWhiteSpace(Primary.Value) &&
-            !TextureOptions.Contains(Primary.Value, StringComparer.OrdinalIgnoreCase))
-        {
-            Primary.EnsureTextureReference(Primary.RawValue);
-            TextureOptions.Add(Primary.Value);
-        }
-
-        foreach (var component in Components)
-        {
-            component.Refresh();
-        }
-        OnPropertyChanged(nameof(ColorBrush));
-        OnPropertyChanged(nameof(ColorSummary));
-    }
-
-    public void RefreshTextureOptions(IEnumerable<string> additionalTextureOptions)
-    {
-        if (!IsTexture)
-        {
-            return;
-        }
-
-        var references = (Definition.TextureOptions ?? [])
-            .Concat(additionalTextureOptions)
-            .Append(Primary.RawValue)
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        Primary.SetTextureReferences(references);
-        var options = references
-            .Select(PlanetAppearanceCodec.TextureDisplayName)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        // Keep the current selection present while synchronizing the bound list.
-        foreach (var option in options)
-        {
-            if (!TextureOptions.Contains(option, StringComparer.OrdinalIgnoreCase))
-            {
-                TextureOptions.Add(option);
-            }
-        }
-
-        for (var index = TextureOptions.Count - 1; index >= 0; index--)
-        {
-            if (!options.Contains(TextureOptions[index], StringComparer.OrdinalIgnoreCase))
-            {
-                TextureOptions.RemoveAt(index);
-            }
-        }
-
-        for (var targetIndex = 0; targetIndex < options.Length; targetIndex++)
-        {
-            var currentIndex = IndexOf(TextureOptions, options[targetIndex]);
-            if (currentIndex != targetIndex)
-            {
-                TextureOptions.Move(currentIndex, targetIndex);
-            }
-        }
-    }
-
-    private static int IndexOf(IReadOnlyList<string> values, string target)
-    {
-        for (var index = 0; index < values.Count; index++)
-        {
-            if (string.Equals(values[index], target, StringComparison.OrdinalIgnoreCase))
-            {
-                return index;
-            }
-        }
-
-        return -1;
-    }
-
-    private double[] GetColorValues()
-    {
-        if (IsPackedColor)
-        {
-            var packed = long.TryParse(Primary.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var signed)
-                ? unchecked((uint)signed)
-                : uint.MaxValue;
-            return
-            [
-                ((packed >> 16) & 0xff) / 255d,
-                ((packed >> 8) & 0xff) / 255d,
-                (packed & 0xff) / 255d,
-                ((packed >> 24) & 0xff) / 255d
-            ];
-        }
-
-        return Components.Select(component =>
-                PlanetAppearanceCodec.TryParseFloat(component.Value, out var value) ? (double)value : 0)
-            .ToArray();
-    }
-
-    private Color GetDisplayColor()
-    {
-        var values = GetColorValues();
-        var maximum = Math.Max(values[0], Math.Max(values[1], values[2]));
-        var divisor = IsPackedColor || maximum <= 1 ? 1 : maximum;
-        return Color.FromArgb(
-            255,
-            (byte)Math.Round(Math.Clamp(values[0] / divisor, 0, 1) * 255),
-            (byte)Math.Round(Math.Clamp(values[1] / divisor, 0, 1) * 255),
-            (byte)Math.Round(Math.Clamp(values[2] / divisor, 0, 1) * 255));
-    }
-}
-
-public sealed record PlanetAppearanceGroupViewModel(
-    string Name,
-    string Description,
-    bool ExpandedByDefault,
-    bool ShowLinkTextureButton,
-    IReadOnlyList<PlanetAppearanceFieldViewModel> Fields);
 
 public sealed record PlanetTextureLinkOption(
     string ModuleTag,
@@ -337,7 +32,7 @@ public enum PlanetDesignerNavigationChoice
     Cancel
 }
 
-public sealed class PlanetDesignerViewModel : ObservableObject
+public sealed partial class PlanetDesignerViewModel : ObservableObject
 {
     private const int MaximumDraftHistoryEntries = 50;
     private static PlanetAppearance? s_appearanceClipboard;
@@ -353,10 +48,11 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     private readonly Func<PlanetTextureLinkRequest, WorkflowResult> _linkTexture;
     private readonly Func<string, string, WorkflowResult> _unlinkTexture;
     private readonly Func<string, Rendering.PlanetPreviewTextureSource?> _resolvePreviewTexture;
-    private readonly Func<IEnumerable<string>, IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>>
-        _resolvePreviewTextures;
+    private readonly Func<IEnumerable<string>, Task<IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>>>
+        _resolvePreviewTexturesAsync;
     private readonly Func<IReadOnlyList<string>> _packageTextureOptions;
     private IReadOnlyList<string>? _cachedPackageTextureOptions;
+    private GalaxyMapModule[] _textureModules;
     private readonly Stack<PlanetAppearance> _draftUndo = [];
     private readonly Stack<PlanetAppearance> _draftRedo = [];
     private PlanetAppearance _lastDraftSnapshot;
@@ -368,6 +64,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     private string _statusMessage = string.Empty;
     private string _errorMessage = string.Empty;
     private ImageSource? _previewImage;
+    private bool _previewFailed;
     private string _previewDetail = "Preparing preview…";
     private bool _showLighting = true;
     private bool _showPostProcessing = true;
@@ -417,8 +114,8 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         PlanetAppearanceTemplateStore? templates = null,
         Func<string, string, WorkflowResult>? unlinkTexture = null,
         Func<IReadOnlyList<string>>? packageTextureOptions = null,
-        Func<IEnumerable<string>, IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>>?
-            resolvePreviewTextures = null)
+        Func<IEnumerable<string>, Task<IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>>>?
+            resolvePreviewTexturesAsync = null)
     {
         _workspace = workspace;
         _session = session;
@@ -432,24 +129,30 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         _unlinkTexture = unlinkTexture ?? ((_, _) =>
             WorkflowResult.Failure("Planet texture unlinking is unavailable in this context."));
         _resolvePreviewTexture = resolvePreviewTexture;
-        _resolvePreviewTextures = resolvePreviewTextures ?? (references => references
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(reference => (Reference: reference, Source: resolvePreviewTexture(reference)))
-            .Where(item => item.Source is not null)
-            .ToDictionary(
-                item => item.Reference,
-                item => item.Source!,
-                StringComparer.OrdinalIgnoreCase));
+        _resolvePreviewTexturesAsync = resolvePreviewTexturesAsync ?? ResolveIndividually;
         _packageTextureOptions = packageTextureOptions ?? (() => []);
+        _textureModules = workspace()?.Modules.ToArray() ?? [];
         _templates = templates ?? new PlanetAppearanceTemplateStore();
         _allPresets = workspace() is { } currentWorkspace
             ? PlanetAppearancePresetCatalog.Build(currentWorkspace)
             : [];
 
         _lastDraftSnapshot = session.Draft.Clone();
+        _randomisationGroups = PlanetAppearanceSchema.Properties
+            .Where(property => property.Editor != PlanetAppearanceEditorKind.Shader)
+            .Select(property => property.Group)
+            .Distinct()
+            .ToDictionary(name => name, name => new MaterialRandomisationGroup(
+                name, Randomise, CanRandomise, RefreshRandomisationCommands));
         Groups = CreateGroups(session.Draft);
+        RefreshMaterialInspector();
         ApplyCommand = new RelayCommand(Apply, CanApply);
-        RandomiseCommand = new RelayCommand(Randomise, () => _workspace() is not null);
+        RandomiseCommand = new RelayCommand(() => Randomise(null),
+            () => CanRandomise() && _randomisationGroups.Values.Any(group => !group.IsLocked));
+        UnlockGroupsCommand = new RelayCommand(() =>
+        {
+            foreach (var group in _randomisationGroups.Values) group.IsLocked = false;
+        }, () => _randomisationGroups.Values.Any(group => group.IsLocked));
         UndoCommand = new RelayCommand(Undo,
             () => _draftEditDepth == 0 && (_draftUndo.Count > 0 || !IsDirty && _canUndo()));
         RedoCommand = new RelayCommand(Redo,
@@ -466,6 +169,8 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     }
 
     public event EventHandler? PreviewRequested;
+    internal event EventHandler? TextureSourcesChanged;
+    internal void SetTextureWarning(string reason) => StatusMessage = $"Some preview textures are unavailable. {reason}";
     public string Title => $"Planet Designer — {_session.DisplayName}";
     public string PlanetName => _session.DisplayName;
     public GalaxyMapRowKey PlanetKey => _session.Key;
@@ -475,6 +180,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     public ObservableCollection<PlanetAppearanceTemplate> PersonalTemplates { get; } = [];
     public RelayCommand ApplyCommand { get; }
     public RelayCommand RandomiseCommand { get; }
+    public RelayCommand UnlockGroupsCommand { get; }
     public RelayCommand UndoCommand { get; }
     public RelayCommand RedoCommand { get; }
     public RelayCommand<PlanetAppearanceTemplate> UseTemplateCommand { get; }
@@ -482,6 +188,35 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     public RelayCommand DismissErrorCommand { get; }
     public bool IsDirty => _session.HasChanges;
     public bool IsNewPlanet => _session.IsNewPlanet;
+    public bool HasWritableModule => _workspace()?.ModuleLayers.Any(layer =>
+        !layer.Module.IsReadOnly && !layer.Module.IsBaseGame) == true;
+
+    internal void RefreshMapNames()
+    {
+        // Reloading the entire planet would discard the open material draft.
+        if (_resolvePlanet(PlanetKey, ModuleTag) is { } planet && _session.DisplayName != planet.DisplayName)
+        {
+            _session.DisplayName = planet.DisplayName;
+            OnPropertyChanged(nameof(Title));
+            OnPropertyChanged(nameof(PlanetName));
+        }
+        RefreshPresetCatalog();
+    }
+
+    internal void RefreshModuleAvailability()
+    {
+        OnPropertyChanged(nameof(HasWritableModule));
+        ApplyCommand.RaiseCanExecuteChanged();
+        var modules = _workspace()?.Modules ?? [];
+        if (_textureModules.SequenceEqual(modules)) return;
+
+        // Module settings can change in the parent window while a draft is open.
+        // Re-resolve both the live material and thumbnails without touching that draft.
+        _textureModules = modules.ToArray();
+        _cachedPackageTextureOptions = null;
+        RefreshTextureOptions();
+        TextureSourcesChanged?.Invoke(this, EventArgs.Empty);
+    }
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
     public bool HasErrors => Groups.SelectMany(group => group.Fields).Any(item => item.HasError) || ErrorMessage.Length > 0;
 
@@ -523,6 +258,12 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         private set => SetProperty(ref _previewImage, value);
     }
 
+    internal bool PreviewFailed
+    {
+        get => _previewFailed;
+        private set => SetProperty(ref _previewFailed, value);
+    }
+
     public string PreviewDetail
     {
         get => _previewDetail;
@@ -562,18 +303,23 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     public double CloudSpeed
     {
         get => _cloudSpeed;
-        set => SetProperty(ref _cloudSpeed, value);
+        set { if (SetProperty(ref _cloudSpeed, value)) RequestPreview(); }
     }
 
     public Rendering.PlanetRenderMaterial CreateRenderMaterial() =>
         PlanetAppearanceCodec.ToRenderMaterial(_session.Draft);
 
-    public Rendering.PlanetPreviewTextureSource? ResolvePreviewTexture(string inMemoryPath) =>
-        _resolvePreviewTexture(inMemoryPath);
+    private Task<IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>> ResolveIndividually(IEnumerable<string> paths)
+    {
+        var resolved = new Dictionary<string, Rendering.PlanetPreviewTextureSource>(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in paths.Distinct(StringComparer.OrdinalIgnoreCase))
+            if (_resolvePreviewTexture(name) is { } texture) resolved[name] = texture;
+        return Task.FromResult<IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>>(resolved);
+    }
 
-    public IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource> ResolvePreviewTextures(
+    public Task<IReadOnlyDictionary<string, Rendering.PlanetPreviewTextureSource>> ResolvePreviewTexturesAsync(
         IEnumerable<string> inMemoryPaths)
-        => _resolvePreviewTextures(inMemoryPaths);
+        => _resolvePreviewTexturesAsync(inMemoryPaths);
 
     public Rendering.PlanetPreviewOptions CreatePreviewOptions() => new(
         Lit: ShowLighting,
@@ -613,6 +359,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         _session = new PlanetDesignerSession(planet);
         ResetDraftHistory();
         Groups = CreateGroups(_session.Draft);
+        RefreshMaterialInspector();
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(PlanetName));
         OnPropertyChanged(nameof(PlanetKey));
@@ -630,6 +377,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(preset);
         s_appearanceClipboard = preset.Appearance.Clone();
         s_appearanceClipboardSource = $"{preset.PlanetName} [{preset.ModuleTag}]";
+        OnPropertyChanged(nameof(CanPasteAppearance));
         StatusMessage = $"Copied the appearance from {s_appearanceClipboardSource}.";
         ErrorMessage = string.Empty;
     }
@@ -710,7 +458,35 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         RaiseState();
     }
 
-    private void Randomise()
+    private readonly Dictionary<string, MaterialRandomisationGroup> _randomisationGroups;
+    private int _randomisationStrength = 100;
+    private bool _preserveTextures;
+
+    public bool PreserveTextures
+    {
+        get => _preserveTextures;
+        set => SetProperty(ref _preserveTextures, value);
+    }
+    public int RandomisationStrength
+    {
+        get => _randomisationStrength;
+        set
+        {
+            if (SetProperty(ref _randomisationStrength, Math.Clamp(value, 0, 100)))
+                RefreshRandomisationCommands();
+        }
+    }
+
+    private bool CanRandomise() => RandomisationStrength > 0 && _workspace() is not null;
+
+    private void RefreshRandomisationCommands()
+    {
+        RandomiseCommand.RaiseCanExecuteChanged();
+        UnlockGroupsCommand.RaiseCanExecuteChanged();
+        foreach (var control in _randomisationGroups.Values) control.RandomiseCommand.RaiseCanExecuteChanged();
+    }
+
+    private void Randomise(string? onlyGroup)
     {
         if (_workspace() is not { } workspace)
         {
@@ -718,21 +494,36 @@ public sealed class PlanetDesignerViewModel : ObservableObject
             return;
         }
 
+        var groups = _randomisationGroups.Values
+            .Where(item => !item.IsLocked && (onlyGroup is null || item.Name == onlyGroup))
+            .Select(item => item.Name).ToHashSet();
+        if (groups.Count == 0 || RandomisationStrength == 0) return;
+
         try
         {
-            RefreshTextureOptions();
-            var linkedTextures = workspace.Layers
+            var rollTextures = !PreserveTextures && PlanetAppearanceSchema.Properties.Any(
+                property => property.Editor == PlanetAppearanceEditorKind.Texture && groups.Contains(property.Group));
+            if (rollTextures) RefreshTextureOptions();
+            var linkedTextures = rollTextures ? workspace.Layers
                 .SelectMany(layer => layer.Module.PlanetTextureLinks)
-                .ToArray();
+                .ToArray() : [];
             var availableTextures = linkedTextures
                 .Where(link => _resolvePreviewTexture(link.InMemoryPath) is not null)
                 .ToArray();
             var result = PlanetAppearanceRandomizer.Generate(
                 _session.Draft,
                 workspace.BaseLayer.Planets,
-                customTextures: availableTextures);
-            _session.Draft.CopyVisualsFrom(result.Appearance);
-            RefreshFields();
+                customTextures: availableTextures,
+                options: new(RandomisationStrength, PreserveTextures, groups));
+            var changes = PlanetAppearanceCodec.ChangedColumns(_session.Draft, result.Appearance);
+            if (changes.Count == 0)
+            {
+                StatusMessage = "This variation matched the current draft. Try another roll or a higher strength.";
+                return;
+            }
+            foreach (var column in changes) _session.Draft[column] = result.Appearance[column];
+            foreach (var field in Groups.SelectMany(group => group.Fields))
+                if (field.Definition.Columns.Any(changes.Contains)) field.Refresh();
             var customTextureDetail = result.CustomTexturePaths.Count == 0
                 ? string.Empty
                 : $" using {result.CustomTexturePaths.Count} linked custom texture" +
@@ -742,8 +533,8 @@ public sealed class PlanetDesignerViewModel : ObservableObject
                 : $"; ignored {linkedTextures.Length - availableTextures.Length} unavailable texture link" +
                   (linkedTextures.Length - availableTextures.Length == 1 ? string.Empty : "s");
             StatusMessage =
-                $"Randomised from {result.DonorName}{customTextureDetail}{unavailableTextureDetail} " +
-                $"(seed {result.Seed}). Shader name was kept.";
+                $"Randomised {onlyGroup ?? "unlocked groups"} at {RandomisationStrength}% from " +
+                $"{result.DonorName}{customTextureDetail}{unavailableTextureDetail} (seed {result.Seed}).";
             ErrorMessage = string.Empty;
             AppearanceChanged();
         }
@@ -763,6 +554,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         }
 
         RefreshTextureOptions();
+        TextureSourcesChanged?.Invoke(this, EventArgs.Empty);
         StatusMessage = result.Message;
         ErrorMessage = string.Empty;
         return true;
@@ -816,6 +608,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         }
 
         RefreshTextureOptions();
+        TextureSourcesChanged?.Invoke(this, EventArgs.Empty);
         StatusMessage = result.Message;
         ErrorMessage = string.Empty;
         return true;
@@ -823,6 +616,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
 
     public void SetPreview(ImageSource image, TimeSpan renderTime, IReadOnlyList<string> missingTextures)
     {
+        PreviewFailed = false;
         PreviewImage = image;
         var resolution = image is System.Windows.Media.Imaging.BitmapSource bitmap
             ? $"{bitmap.PixelWidth}x{bitmap.PixelHeight} · "
@@ -835,18 +629,29 @@ public sealed class PlanetDesignerViewModel : ObservableObject
     public void SetPreviewError(string message)
     {
         PreviewDetail = "Preview unavailable";
+        PreviewImage = null;
+        PreviewFailed = true;
         StatusMessage = message;
     }
 
     public void RequestPreview() => PreviewRequested?.Invoke(this, EventArgs.Empty);
 
-    private bool CanApply() => (IsDirty || IsNewPlanet) && !Groups.SelectMany(group => group.Fields).Any(field => field.HasError);
+    private bool CanApply() => HasWritableModule && (IsDirty || IsNewPlanet) &&
+        !Groups.SelectMany(group => group.Fields).Any(field => field.HasError);
+
+    internal void ExplainUnavailableApply()
+    {
+        Validate(applying: true);
+        if (!HasErrors) StatusMessage = HasWritableModule
+            ? "No appearance changes to apply."
+            : "Open a writable module before applying an appearance.";
+    }
 
     private void Apply() => ApplyCore();
 
     private bool ApplyCore()
     {
-        Validate();
+        Validate(applying: true);
         if (HasErrors)
         {
             return false;
@@ -874,6 +679,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         RefreshFields();
         RefreshPresetCatalog();
         RaiseState();
+        RequestPreview();
         return true;
     }
 
@@ -915,6 +721,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         RefreshPresetCatalog();
         StatusMessage = status;
         Validate();
+        RaiseState();
         RequestPreview();
     }
 
@@ -992,7 +799,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         }
     }
 
-    private void Validate()
+    private void Validate(bool applying = false)
     {
         var numericError = Groups.SelectMany(group => group.Fields).Any(field => field.HasError);
         if (numericError)
@@ -1007,7 +814,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
                     string.Equals(candidate.Module.Tag, _session.ModuleTag, StringComparison.OrdinalIgnoreCase));
                 if (sourceLayer is not { Module.IsReadOnly: false, Module.IsBaseGame: false })
                 {
-                    ErrorMessage = currentWorkspace.Modules.Any(module => !module.IsReadOnly && !module.IsBaseGame)
+                    ErrorMessage = !applying || HasWritableModule
                         ? string.Empty
                         : "Select a writable module before applying this Planet appearance.";
                     return;
@@ -1084,7 +891,10 @@ public sealed class PlanetDesignerViewModel : ObservableObject
                         appearance,
                         definition,
                         textureOptions,
-                        AppearanceChanged)).ToArray());
+                        AppearanceChanged)).ToArray())
+                {
+                    Randomisation = _randomisationGroups.GetValueOrDefault(group.Name)
+                };
             })
             .ToArray();
 
@@ -1127,7 +937,24 @@ public sealed class PlanetDesignerViewModel : ObservableObject
         PresetModules.Clear();
         foreach (var module in PlanetAppearancePresetCatalog.Group(_allPresets, PresetSearch))
         {
-            PresetModules.Add(module);
+            // Open straight onto the current branch without realising hundreds
+            // of other leaf controls. Searching still expands every match.
+            if (!module.IsExpanded && string.Equals(module.Tag, ModuleTag, StringComparison.OrdinalIgnoreCase))
+            {
+                PresetModules.Add(module with
+                {
+                    IsExpanded = true,
+                    Clusters = module.Clusters.Select(cluster => cluster with
+                    {
+                        IsExpanded = cluster.Systems.Any(system => system.Planets.Any(p => p.PlanetKey == PlanetKey)),
+                        Systems = cluster.Systems.Select(system => system with
+                        {
+                            IsExpanded = system.Planets.Any(p => p.PlanetKey == PlanetKey)
+                        }).ToArray()
+                    }).ToArray()
+                });
+            }
+            else PresetModules.Add(module);
         }
     }
 
@@ -1149,6 +976,7 @@ public sealed class PlanetDesignerViewModel : ObservableObject
 
     private void RaiseState()
     {
+        UpdateChangedFields();
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(IsNewPlanet));
         OnPropertyChanged(nameof(HasErrors));

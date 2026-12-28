@@ -10,29 +10,23 @@ public partial class App : Application
 {
     private readonly StartupPerformanceTrace _startupTrace = new();
 
+    private readonly bool _launchEditor = true;
+
+    // Headless WPF tests and benchmarks pump the dispatcher as well. They need
+    // application resources, but must never load the user's remembered modules.
+    public App(bool launchEditor) : this() => _launchEditor = launchEditor;
+
     public App()
     {
         var executable = Environment.ProcessPath;
-        var assemblyPath = typeof(App).Assembly.Location;
-        var imageSizes = new List<string>(2);
-        if (executable is not null && File.Exists(executable))
-        {
-            imageSizes.Add($"Executable: {new FileInfo(executable).Length:N0} bytes");
-        }
-
-        if (!string.IsNullOrWhiteSpace(assemblyPath) && File.Exists(assemblyPath))
-        {
-            imageSizes.Add($"Managed assembly: {new FileInfo(assemblyPath).Length:N0} bytes");
-        }
-
-        _startupTrace.Mark(
-            "App constructor entered",
-            imageSizes.Count == 0 ? null : string.Join("; ", imageSizes));
+        _startupTrace.Mark("App constructor entered", File.Exists(executable)
+            ? $"Executable: {new FileInfo(executable).Length:N0} bytes" : null);
     }
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (!_launchEditor) return;
         _startupTrace.Mark("App.OnStartup entered");
 
         try

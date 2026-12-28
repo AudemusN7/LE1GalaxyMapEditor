@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using LE1GalaxyMapEditor;
 using LE1GalaxyMapEditor.Rendering;
@@ -9,16 +11,26 @@ using LE1GalaxyMapEditor.Views;
 
 namespace LE1GalaxyMapEditor.PlanetDesignerBenchmarks;
 
-internal static class Program
+internal static partial class Program
 {
     private const int SteadyFrameIterations = 20;
     private static readonly TimeSpan ActivityObservationWindow = TimeSpan.FromMilliseconds(350);
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         try
         {
+            if (args.Contains("--designer-tools"))
+            {
+                CheckDesignerTools();
+                return 0;
+            }
+            if (args.Contains("--render-only"))
+            {
+                PlanetRendererBenchmarks.Run();
+                return 0;
+            }
             Run();
             return 0;
         }
@@ -36,11 +48,14 @@ internal static class Program
         Console.WriteLine("Timings are observational. This tool deliberately applies no machine-dependent limits.");
         Console.WriteLine();
 
-        var application = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        // Pumping the WPF dispatcher would also start the main editor and mount
+        // the user's remembered workspace during our first-frame measurement.
+        var application = new App(launchEditor: false) { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.InitializeComponent();
+        LegendaryExplorerCoreService.Initialize(TaskScheduler.Default);
 
         var setupStarted = Stopwatch.GetTimestamp();
-        var editor = new MainViewModel(new CsvGalaxyMapLoader());
+        using var editor = new MainViewModel(new CsvGalaxyMapLoader());
         Require(editor.LoadBuiltIn(), "Embedded BASEGAME data must load before measuring the designer.");
         var planet = editor.Document!.Planets.First(PlanetAppearanceCodec.IsAppearanceCapable);
         Console.WriteLine($"Benchmark planet: row {planet.RowId}, {planet.DisplayName}");
@@ -86,6 +101,8 @@ internal static class Program
         Console.WriteLine($"  Show() return:              {showReturnMilliseconds,8:N2} ms");
         Console.WriteLine($"  Show to first GPU preview:  {firstPreviewMilliseconds,8:N2} ms");
         Console.WriteLine($"  Frames at first preview:    {initial.FramesPresented,8:N0}");
+        Console.WriteLine($"  Preview status:             {designerViewModel.PreviewDetail}");
+        if (designerViewModel.StatusMessage != "") Console.WriteLine($"  Status:                     {designerViewModel.StatusMessage}");
         Console.WriteLine("  Managed allocation (process-wide; renderer initialisation uses a worker thread)");
         Console.WriteLine($"    Designer view model:      {(afterViewModelAllocation - launchAllocationStart) / 1024d,8:N1} KiB");
         Console.WriteLine($"    Window construction:      {(afterConstructionAllocation - afterViewModelAllocation) / 1024d,8:N1} KiB");
@@ -189,10 +206,10 @@ internal static class Program
         Console.WriteLine($"  Operations scheduled:       {burstActivity.ScheduledPreviewOperations,8:N0}");
         Console.WriteLine($"  Dispatches executed:        {burstActivity.ScheduledPreviewDispatches,8:N0}");
         Console.WriteLine($"  Frames presented:           {burstActivity.FramesPresented,8:N0}");
-        Console.WriteLine($"  Busy renders skipped:       {burstActivity.RenderSkipsBusy,8:N0}");
 
         var material = designerViewModel.CreateRenderMaterial();
         var options = designerViewModel.CreatePreviewOptions();
+        CheckComparison(window, designerViewModel);
         window.Close();
         var atClose = window.Diagnostics.Snapshot();
         Require(
@@ -213,6 +230,32 @@ internal static class Program
 
         MeasureRenderer(material, options);
         application.Shutdown();
+    }
+
+    private static void CheckComparison(PlanetDesignerWindow window, PlanetDesignerViewModel designer)
+    {
+        var preview = (PlanetPreviewPane)window.FindName("Preview");
+        var compare = (ToggleButton)preview.FindName("Compare");
+        var original = (Image)preview.FindName("OriginalImage");
+        var bump = designer.Groups.SelectMany(group => group.Fields).Single(field => field.Definition.Id == "Bump_Amount");
+        var start = designer.CreateOriginalMaterial().BumpAmount;
+        Require(!designer.IsDirty, "Showing a designer must preserve all raw appearance values.");
+        compare.IsChecked = true;
+        compare.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Require(PumpDispatcherUntil(() => original.Source is not null && original.IsVisible, TimeSpan.FromSeconds(5)),
+            "Compare must show a reference frame.");
+        var still = window.Diagnostics.Snapshot();
+        PumpDispatcherFor(ActivityObservationWindow);
+        var idle = window.Diagnostics.Snapshot() - still;
+        PrintActivity("Stationary split comparison", idle, ActivityObservationWindow);
+        Require(idle.TimerTicks == 0 && idle.FramesPresented == 0, "Compare must hold animation and avoid idle redraws.");
+        bump.Primary.NumericValue = start > 1f ? 0.25f : 1.5f;
+        Require(PumpDispatcherUntil(() => window.Diagnostics.Snapshot().FramesPresented > still.FramesPresented,
+            TimeSpan.FromSeconds(5)), "Changing the draft in Compare must present a new frame.");
+        Require(designer.CreateOriginalMaterial().BumpAmount == start, "Comparison must leave the original unchanged.");
+        designer.ResetField(bump);
+        Require(!designer.IsDirty, "Reverting a parameter must recover the exact original tokens.");
+        Console.WriteLine("Split comparison held a still reference and accepted live edits.");
     }
 
     private static void MeasureRenderer(PlanetRenderMaterial material, PlanetPreviewOptions options)

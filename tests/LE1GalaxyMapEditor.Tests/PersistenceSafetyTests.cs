@@ -556,17 +556,6 @@ internal static partial class PersistenceSafetyTests
     private static double DistinctCoordinate(double current, double first, double second)
         => Math.Abs(current - first) > 0.000001 ? first : second;
 
-    private static string TextureDirectory()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "resources", "textures");
-        if (!Directory.Exists(path))
-        {
-            throw new DirectoryNotFoundException($"Test texture directory was not deployed: {path}");
-        }
-
-        return path;
-    }
-
     private static void WithTemporaryDirectory(Action<string> test)
     {
         var folder = Path.Combine(Path.GetTempPath(), $"le1-galaxy-phase-zero-{Guid.NewGuid():N}");

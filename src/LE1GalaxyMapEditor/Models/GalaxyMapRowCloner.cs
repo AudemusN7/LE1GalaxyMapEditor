@@ -16,36 +16,18 @@ public static class GalaxyMapRowCloner
         {
             Cluster row => new Cluster
             {
-                RowId = row.RowId,
-                Label = row.Label,
-                X = row.X,
-                Y = row.Y,
-                Name = row.Name,
-                NameText = row.NameText,
                 SphereSize = row.SphereSize,
                 Background = row.Background
             },
             GalaxySystem row => new GalaxySystem
             {
-                RowId = row.RowId,
-                Label = row.Label,
                 ClusterRowId = row.ClusterRowId,
-                X = row.X,
-                Y = row.Y,
-                Name = row.Name,
-                NameText = row.NameText,
                 Scale = row.Scale,
                 ShowNebula = row.ShowNebula
             },
             Planet row => new Planet
             {
-                RowId = row.RowId,
-                Label = row.Label,
                 SystemRowId = row.SystemRowId,
-                X = row.X,
-                Y = row.Y,
-                Name = row.Name,
-                NameText = row.NameText,
                 ActiveWorld = row.ActiveWorld,
                 Description = row.Description,
                 ButtonLabel = row.ButtonLabel,
@@ -60,20 +42,17 @@ public static class GalaxyMapRowCloner
             },
             PlotPlanetEntry row => new PlotPlanetEntry
             {
-                RowId = row.RowId,
                 Code = row.Code,
                 Name = row.Name,
                 NameText = row.NameText
             },
             MapEntry row => new MapEntry
             {
-                RowId = row.RowId,
                 MapName = row.MapName,
                 StartPoint = row.StartPoint
             },
             RelayConnection row => new RelayConnection
             {
-                RowId = row.RowId,
                 StartClusterEncoded = row.StartClusterEncoded,
                 EndClusterEncoded = row.EndClusterEncoded
             },
@@ -81,11 +60,16 @@ public static class GalaxyMapRowCloner
                 $"Unsupported galaxy-map row type {source.GetType().Name}.", nameof(source))
         };
 
-        foreach (var name in source.ExtraFieldOrder)
+        clone.RowId = source.RowId;
+        if (source is GalaxyMapMarker marker && clone is GalaxyMapMarker copy)
         {
-            clone.AddExtraField(name, source.ExtraFields[name]);
+            copy.Label = marker.Label;
+            copy.Name = marker.Name;
+            copy.NameText = marker.NameText;
+            copy.X = marker.X;
+            copy.Y = marker.Y;
         }
-
+        clone.ShareExtraColumnsFrom(source);
         clone.Origin = source.Origin;
         clone.CsvSnapshot = source.CsvSnapshot?.Clone();
         return clone;
@@ -93,15 +77,14 @@ public static class GalaxyMapRowCloner
 
     /// <summary>
     /// Copies the effective lower-layer row for insertion into the active layer.
-    /// Its values remain identical and no column becomes dirty until the editor
-    /// applies the requested change.
+    /// Keep the clone's independent dirty columns. A lower layer may have
+    /// staged values that still differ from its original on-disk cells.
     /// </summary>
-    public static GalaxyMapRow CloneForOverride(GalaxyMapRow source, GalaxyMapModule targetModule)
+    public static T CloneForOverride<T>(T source, GalaxyMapModule targetModule) where T : GalaxyMapRow
     {
         ArgumentNullException.ThrowIfNull(targetModule);
         var clone = Clone(source);
         clone.Origin = new GalaxyMapRowOrigin(targetModule, OverridesLowerLayer: true);
-        clone.CsvSnapshot = source.CsvSnapshot?.CloneForOverride();
         return clone;
     }
 }

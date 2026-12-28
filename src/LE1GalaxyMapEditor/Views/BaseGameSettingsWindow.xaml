@@ -1,5 +1,6 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.BaseGameSettingsWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.BaseGameSettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BASEGAME settings"
         Width="470"
@@ -15,13 +16,13 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel>
-            <TextBlock Text="BASEGAME READ-ONLY"
+            <TextBlock FontFamily="{StaticResource HeaderFont}" Text="BASEGAME READ-ONLY"
                        Foreground="#90D8A9"
                        FontSize="11"
-                       FontWeight="SemiBold" />
+                       FontWeight="Normal" />
             <TextBlock Margin="0,6,0,0"
                        Foreground="{StaticResource MutedTextBrush}"
-                       FontSize="10"
+                       FontSize="12"
                        TextWrapping="Wrap"
                        Text="BASEGAME data cannot be edited. Its locale controls TLK presentation throughout the editor." />
         </StackPanel>
@@ -41,59 +42,16 @@
                     CornerRadius="3"
                     Padding="12">
                 <StackPanel>
-                    <TextBlock Text="RESERVED ROW ID RANGES"
+                    <TextBlock FontFamily="{StaticResource HeaderFont}" Text="RESERVED ROW ID RANGES"
                                Foreground="{StaticResource AccentBrush}"
                                FontSize="11"
-                               FontWeight="Bold" />
+                               FontWeight="Normal" />
                     <TextBlock Margin="0,4,0,11"
                                Foreground="{StaticResource MutedTextBrush}"
-                               FontSize="10"
+                               FontSize="12"
                                TextWrapping="Wrap"
                                Text="Read-only reference for the row IDs reserved by the base game. Ranges are inclusive." />
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="145" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="24" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-
-                        <TextBlock Grid.Column="1" Text="Start" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
-                        <TextBlock Grid.Column="3" Text="End" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
-
-                        <TextBlock Grid.Row="1" Text="Cluster" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="1" Grid.Column="1" Text="1" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-                        <TextBlock Grid.Row="1" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="1" Grid.Column="3" Text="20" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-
-                        <TextBlock Grid.Row="2" Text="System" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="2" Grid.Column="1" Text="1" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-                        <TextBlock Grid.Row="2" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="2" Grid.Column="3" Text="47" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-
-                        <TextBlock Grid.Row="3" Text="Planet / PlotPlanet" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="3" Grid.Column="1" Text="1" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-                        <TextBlock Grid.Row="3" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="3" Grid.Column="3" Text="2033" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-
-                        <TextBlock Grid.Row="4" Text="Map" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="4" Grid.Column="1" Text="0" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-                        <TextBlock Grid.Row="4" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="4" Grid.Column="3" Text="200" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-
-                        <TextBlock Grid.Row="5" Text="Relay" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="5" Grid.Column="1" Text="0" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-                        <TextBlock Grid.Row="5" Grid.Column="2" Text="–" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        <TextBox Grid.Row="5" Grid.Column="3" Text="16" IsReadOnly="True" Margin="0,3" Padding="6,4" />
-                    </Grid>
+                    <controls:ReservationGrid x:Name="Ranges"/>
                 </StackPanel>
             </Border>
         </StackPanel>

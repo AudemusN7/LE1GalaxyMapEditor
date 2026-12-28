@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
+using static LE1GalaxyMapEditor.Controls.MapDrawing;
 
 namespace LE1GalaxyMapEditor.Controls;
 
@@ -25,10 +26,11 @@ public sealed class CoordinateGridLayer : FrameworkElement
     private static readonly Pen MajorGridPen = CreatePen(Color.FromArgb(112, 144, 211, 232), 1);
     private static readonly Pen BorderPen = CreatePen(Color.FromArgb(185, 170, 229, 246), 1.5);
     private static readonly Pen CursorBorderPen = CreatePen(Color.FromArgb(185, 170, 229, 246), 1);
-    private static readonly Typeface AxisTypeface = new("Segoe UI");
     private static readonly Typeface CursorTypeface = new("Consolas");
 
     private Point? _cursorPosition;
+    private DrawingGroup? _grid;
+    private (Rect Area, Size Size, double Dpi) _gridKey;
 
     public static readonly DependencyProperty ShowGridProperty = DependencyProperty.Register(
         nameof(ShowGrid),
@@ -77,6 +79,7 @@ public sealed class CoordinateGridLayer : FrameworkElement
 
     public void ShowCursor(Point position)
     {
+        if (_cursorPosition == position) return;
         _cursorPosition = position;
         InvalidateVisual();
     }
@@ -92,76 +95,73 @@ public sealed class CoordinateGridLayer : FrameworkElement
         InvalidateVisual();
     }
 
+    protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+    {
+        base.OnPropertyChanged(e);
+        if (e.Property == SquareViewport.VisibleAreaProperty) InvalidateVisual();
+    }
+
     protected override void OnRender(DrawingContext drawingContext)
     {
-        base.OnRender(drawingContext);
-        if (ActualWidth <= 0 || ActualHeight <= 0)
-        {
-            return;
-        }
-
+        if (ActualWidth <= 0 || ActualHeight <= 0) return;
+        var area = (Rect)GetValue(SquareViewport.VisibleAreaProperty);
+        if (area.IsEmpty) area = new Rect(RenderSize);
+        var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         if (ShowGrid)
         {
-            for (var index = 0; index <= DivisionCount; index++)
+            // The axes only move with the camera. Cursor motion reuses the complete grid drawing.
+            if (_grid is null || _gridKey != (area, RenderSize, dpi))
             {
-                var fraction = index / (double)DivisionCount;
-                var x = PixelAligned(fraction * ActualWidth, ActualWidth);
-                var y = PixelAligned(fraction * ActualHeight, ActualHeight);
-                var pen = index is 0 or DivisionCount
-                    ? BorderPen
-                    : index % MajorDivisionInterval == 0 ? MajorGridPen : MinorGridPen;
-                drawingContext.DrawLine(pen, new Point(x, 0), new Point(x, ActualHeight));
-                drawingContext.DrawLine(pen, new Point(0, y), new Point(ActualWidth, y));
+                _gridKey = (area, RenderSize, dpi);
+                _grid = new DrawingGroup();
+                using (var dc = _grid.Open()) DrawAxes(dc, area, dpi);
+                _grid.Freeze();
             }
-
-            var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-            for (var labelIndex = 0; labelIndex < AxisLabels.Count; labelIndex++)
-            {
-                var text = AxisLabels[labelIndex];
-                var formatted = new FormattedText(
-                    text,
-                    CultureInfo.InvariantCulture,
-                    FlowDirection.LeftToRight,
-                    AxisTypeface,
-                    10,
-                    LabelBrush,
-                    pixelsPerDip);
-
-                var fraction = labelIndex * MajorIncrement;
-                var x = Math.Clamp((fraction * ActualWidth) - (formatted.Width / 2), 3, ActualWidth - formatted.Width - 3);
-                var y = Math.Clamp((fraction * ActualHeight) - (formatted.Height / 2), 3, ActualHeight - formatted.Height - 3);
-
-                if (labelIndex > 0)
-                {
-                    var xLabelTop = ActualHeight - formatted.Height - 3;
-                    DrawLabel(drawingContext, formatted, new Point(x, xLabelTop), LabelBackground);
-                }
-
-                if (labelIndex < AxisLabels.Count - 1)
-                {
-                    DrawLabel(drawingContext, formatted, new Point(3, y), LabelBackground);
-                }
-            }
+            drawingContext.DrawDrawing(_grid);
         }
 
-        if (_cursorPosition is Point cursorPosition)
+        if (_cursorPosition is Point position)
         {
-            DrawCursorCoordinates(
-                drawingContext,
-                cursorPosition,
-                LabelBrush,
-                LabelBackground,
-                CursorBorderPen,
-                VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            DrawCursorCoordinates(drawingContext, position, area, dpi);
+        }
+    }
+
+    private void DrawAxes(DrawingContext dc, Rect area, double dpi)
+    {
+        int spacing = ActualWidth > 2 * Math.Min(area.Width, area.Height) ? 2 : MajorDivisionInterval;
+        for (var index = 0; index <= DivisionCount; index++)
+        {
+            var fraction = index / (double)DivisionCount;
+            var x = PixelAligned(fraction * ActualWidth, ActualWidth);
+            var y = PixelAligned(fraction * ActualHeight, ActualHeight);
+            var pen = index is 0 or DivisionCount ? BorderPen
+                : index % spacing == 0 ? MajorGridPen : MinorGridPen;
+            dc.DrawLine(pen, new Point(x, 0), new Point(x, ActualHeight));
+            dc.DrawLine(pen, new Point(0, y), new Point(ActualWidth, y));
+            if (index % spacing != 0) continue;
+
+            bool onBottom = index > 0 && x >= area.Left && x <= area.Right;
+            bool onLeft = index < DivisionCount && y >= area.Top && y <= area.Bottom;
+            if (!onLeft && !onBottom) continue;
+            var label = new FormattedText(fraction.ToString("0.00", CultureInfo.InvariantCulture),
+                CultureInfo.InvariantCulture, FlowDirection.LeftToRight, CursorTypeface, 11, LabelBrush, dpi);
+            if (onBottom)
+            {
+                var left = area.Left + ClampToSurface(x - area.Left - label.Width / 2, label.Width, area.Width, 4);
+                DrawLabel(dc, label, new Point(left, area.Bottom - label.Height - 4), LabelBackground);
+            }
+            if (onLeft)
+            {
+                var top = area.Top + ClampToSurface(y - area.Top - label.Height / 2, label.Height, area.Height, 4);
+                DrawLabel(dc, label, new Point(area.Left + 4, top), LabelBackground);
+            }
         }
     }
 
     private void DrawCursorCoordinates(
         DrawingContext drawingContext,
         Point cursorPosition,
-        Brush foreground,
-        Brush background,
-        Pen border,
+        Rect area,
         double pixelsPerDip)
     {
         var normalizedPosition = NormalizePosition(cursorPosition, new Size(ActualWidth, ActualHeight));
@@ -171,7 +171,7 @@ public sealed class CoordinateGridLayer : FrameworkElement
             FlowDirection.LeftToRight,
             CursorTypeface,
             11,
-            foreground,
+            LabelBrush,
             pixelsPerDip);
 
         const double horizontalPadding = 6;
@@ -182,22 +182,22 @@ public sealed class CoordinateGridLayer : FrameworkElement
         var height = formatted.Height + (verticalPadding * 2);
 
         var left = cursorPosition.X + cursorOffset;
-        if (left + width > ActualWidth - edgePadding)
+        if (left + width > area.Right - edgePadding)
         {
             left = cursorPosition.X - cursorOffset - width;
         }
 
         var top = cursorPosition.Y + cursorOffset;
-        if (top + height > ActualHeight - edgePadding)
+        if (top + height > area.Bottom - edgePadding)
         {
             top = cursorPosition.Y - cursorOffset - height;
         }
 
-        left = ClampToSurface(left, width, ActualWidth, edgePadding);
-        top = ClampToSurface(top, height, ActualHeight, edgePadding);
+        left = area.Left + ClampToSurface(left - area.Left, width, area.Width, edgePadding);
+        top = area.Top + ClampToSurface(top - area.Top, height, area.Height, edgePadding);
 
         var rect = new Rect(left, top, width, height);
-        drawingContext.DrawRoundedRectangle(background, border, rect, 3, 3);
+        drawingContext.DrawRoundedRectangle(LabelBackground, CursorBorderPen, rect, 3, 3);
         drawingContext.DrawText(
             formatted,
             new Point(left + horizontalPadding, top + verticalPadding));
@@ -226,19 +226,5 @@ public sealed class CoordinateGridLayer : FrameworkElement
     {
         var maximum = Math.Max(padding, surfaceExtent - extent - padding);
         return Math.Clamp(value, padding, maximum);
-    }
-
-    private static Brush CreateBrush(Color color)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        return brush;
-    }
-
-    private static Pen CreatePen(Color color, double thickness)
-    {
-        var pen = new Pen(CreateBrush(color), thickness);
-        pen.Freeze();
-        return pen;
     }
 }

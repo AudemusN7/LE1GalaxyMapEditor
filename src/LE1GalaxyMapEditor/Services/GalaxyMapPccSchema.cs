@@ -22,6 +22,15 @@ public static class GalaxyMapPccSchema
             StringComparer.OrdinalIgnoreCase);
     }
 
+    internal static bool IsPackedColour(GalaxyMapTable table, string column) =>
+        (table, column.ToUpperInvariant()) switch
+        {
+            (GalaxyMapTable.Cluster or GalaxyMapTable.System, "COLOUR" or "COLOUR2") => true,
+            (GalaxyMapTable.System, "FLARETINT") => true,
+            (GalaxyMapTable.Planet, "RINGCOLOR" or "SUNCOLOR0" or "SUNCOLOR1" or "SUNCOLOR2") => true,
+            _ => false
+        };
+
     public static GalaxyMapCellType DefaultCellType(GalaxyMapTable table, string columnName)
         => string.Equals(columnName, CsvRowSnapshot.RowIdColumnName, StringComparison.OrdinalIgnoreCase)
             ? GalaxyMapCellType.Int
@@ -32,26 +41,26 @@ public static class GalaxyMapPccSchema
         var tables = new Dictionary<GalaxyMapTable, IReadOnlyDictionary<string, GalaxyMapCellType>>
         {
             [GalaxyMapTable.Cluster] = Map(
-                Names("Label", "NameText", "Background"),
-                Floats("X", "Y"),
-                Ints("Name")),
+                ["Label", "NameText", "Background"],
+                ["X", "Y"],
+                ["Name"]),
             [GalaxyMapTable.System] = Map(
-                Names("Label", "NameText"),
-                Floats("X", "Y"),
-                Ints("Cluster", "Name", "ShowNebula")),
+                ["Label", "NameText"],
+                ["X", "Y"],
+                ["Cluster", "Name", "ShowNebula"]),
             [GalaxyMapTable.Planet] = PlanetTypes(),
             [GalaxyMapTable.PlotPlanet] = Map(
-                Names("NameText"),
+                ["NameText"],
                 [],
-                Ints("Code", "Name")),
+                ["Code", "Name"]),
             [GalaxyMapTable.Map] = Map(
-                Names("Map", "StartPoint"),
+                ["Map", "StartPoint"],
                 [],
                 []),
             [GalaxyMapTable.Relay] = Map(
                 [],
                 [],
-                Ints("StartCluster", "EndCluster"))
+                ["StartCluster", "EndCluster"])
         };
         return tables;
     }
@@ -59,11 +68,11 @@ public static class GalaxyMapPccSchema
     private static IReadOnlyDictionary<string, GalaxyMapCellType> PlanetTypes()
     {
         var result = new Dictionary<string, GalaxyMapCellType>(StringComparer.OrdinalIgnoreCase);
-        Add(result, GalaxyMapCellType.Name, Names("Label", "NameText", "Event", "EventMessage"));
-        Add(result, GalaxyMapCellType.Float, Floats("X", "Y", "Scale"));
-        Add(result, GalaxyMapCellType.Int, Ints(
+        Add(result, GalaxyMapCellType.Name, ["Label", "NameText", "Event", "EventMessage"]);
+        Add(result, GalaxyMapCellType.Float, ["X", "Y", "Scale"]);
+        Add(result, GalaxyMapCellType.Int, [
             "System", "Name", "ActiveWorld", "Description", "ButtonLabel", "Map", "RingColor",
-            "OrbitRing", "SystemLevelType", "PlanetLevelType", "ImageIndex"));
+            "OrbitRing", "SystemLevelType", "PlanetLevelType", "ImageIndex"]);
 
         foreach (var property in PlanetAppearanceSchema.Properties)
         {
@@ -101,10 +110,6 @@ public static class GalaxyMapPccSchema
             result[column] = type;
         }
     }
-
-    private static string[] Names(params string[] columns) => columns;
-    private static string[] Floats(params string[] columns) => columns;
-    private static string[] Ints(params string[] columns) => columns;
 
     private static GalaxyMapCellType FallbackType(GalaxyMapTable table)
         => table == GalaxyMapTable.Map ? GalaxyMapCellType.Name : GalaxyMapCellType.Int;

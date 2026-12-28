@@ -26,7 +26,10 @@ public sealed record EditChangeSetSnapshot(
     IReadOnlyDictionary<string, IReadOnlySet<GalaxyMapTable>> DirtyTables,
     IReadOnlySet<string> DirtyModuleMetadata,
     IReadOnlyList<PendingFileWrite> PendingFiles,
-    IReadOnlyList<WorkspaceModuleChange> WorkspaceModuleChanges);
+    IReadOnlyList<WorkspaceModuleChange> WorkspaceModuleChanges)
+{
+    internal TlkTextEdit[] TalkEdits { get; init; } = [];
+}
 
 public sealed class EditChangeSet
 {
@@ -34,6 +37,7 @@ public sealed class EditChangeSet
         new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _dirtyModuleMetadata = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string ModuleTag, string RelativePath), PendingFileWrite> _pendingFiles = [];
+    private readonly Dictionary<(TlkExportTarget Target, int StringRef), TlkTextEdit> _talkEdits = [];
     private readonly Dictionary<string, WorkspaceModuleChange> _workspaceModuleChanges =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -46,11 +50,12 @@ public sealed class EditChangeSet
     public IReadOnlySet<string> DirtyModuleMetadata => _dirtyModuleMetadata;
     public IReadOnlyCollection<PendingFileWrite> PendingFiles => _pendingFiles.Values;
     public IReadOnlyCollection<WorkspaceModuleChange> WorkspaceModuleChanges => _workspaceModuleChanges.Values;
+    internal IReadOnlyCollection<TlkTextEdit> TalkEdits => _talkEdits.Values;
     public bool HasWorkspaceChanges => _workspaceModuleChanges.Count > 0;
     public bool HasChanges => _dirtyTables.Count > 0 || _dirtyModuleMetadata.Count > 0 ||
-                              _pendingFiles.Count > 0 || _workspaceModuleChanges.Count > 0;
+                              _pendingFiles.Count > 0 || _talkEdits.Count > 0 || _workspaceModuleChanges.Count > 0;
     public int Count => _dirtyTables.Values.Sum(tables => tables.Count) +
-                        _dirtyModuleMetadata.Count + _pendingFiles.Count + _workspaceModuleChanges.Count;
+                        _dirtyModuleMetadata.Count + _pendingFiles.Count + _talkEdits.Count + _workspaceModuleChanges.Count;
 
     internal void StageWorkspaceModuleAdded(GalaxyMapModule module)
         => StageWorkspaceModuleChange(module, WorkspaceModuleChangeKind.Add);
@@ -96,6 +101,19 @@ public sealed class EditChangeSet
 
     internal bool MarkMetadata(string moduleTag) => _dirtyModuleMetadata.Add(moduleTag);
 
+    internal void StageTlk(TlkTextEdit edit)
+    {
+        var key = (edit.Target, edit.StringRef);
+        if (edit.PreviousText == edit.Text) _talkEdits.Remove(key);
+        else _talkEdits[key] = edit;
+    }
+
+    internal void ClearTlk(IEnumerable<TlkTextEdit> committed)
+    {
+        foreach (var edit in committed)
+            _talkEdits.Remove((edit.Target, edit.StringRef));
+    }
+
     internal void StageFile(PendingFileWrite pending)
         => _pendingFiles[(pending.ModuleTag, pending.RelativePath)] = Clone(pending);
 
@@ -105,11 +123,13 @@ public sealed class EditChangeSet
     public bool ContainsModule(string moduleTag)
         => _dirtyTables.ContainsKey(moduleTag) ||
            _dirtyModuleMetadata.Contains(moduleTag) ||
+           _talkEdits.Keys.Any(key => string.Equals(key.Target.ModuleTag, moduleTag, StringComparison.OrdinalIgnoreCase)) ||
            _pendingFiles.Keys.Any(key => string.Equals(key.ModuleTag, moduleTag, StringComparison.OrdinalIgnoreCase));
 
     internal IEnumerable<string> ModuleTags()
         => _dirtyTables.Keys
             .Concat(_dirtyModuleMetadata)
+            .Concat(_talkEdits.Keys.Select(key => key.Target.ModuleTag))
             .Concat(_pendingFiles.Keys.Select(key => key.ModuleTag))
             .Distinct(StringComparer.OrdinalIgnoreCase);
 
@@ -129,6 +149,8 @@ public sealed class EditChangeSet
     {
         _dirtyTables.Remove(moduleTag);
         _dirtyModuleMetadata.Remove(moduleTag);
+        ClearTlk(_talkEdits.Values.Where(edit =>
+            string.Equals(edit.Target.ModuleTag, moduleTag, StringComparison.OrdinalIgnoreCase)).ToArray());
         foreach (var key in _pendingFiles.Keys.Where(key =>
                      string.Equals(key.ModuleTag, moduleTag, StringComparison.OrdinalIgnoreCase)).ToArray())
         {
@@ -172,7 +194,10 @@ public sealed class EditChangeSet
                 StringComparer.OrdinalIgnoreCase),
             new HashSet<string>(_dirtyModuleMetadata, StringComparer.OrdinalIgnoreCase),
             _pendingFiles.Values.Select(Clone).ToArray(),
-            _workspaceModuleChanges.Values.ToArray());
+            _workspaceModuleChanges.Values.ToArray())
+        {
+            TalkEdits = _talkEdits.Values.ToArray()
+        };
 
     internal void Restore(EditChangeSetSnapshot snapshot)
     {
@@ -187,6 +212,7 @@ public sealed class EditChangeSet
             _dirtyModuleMetadata.Add(tag);
         }
 
+        foreach (var edit in snapshot.TalkEdits) StageTlk(edit);
         foreach (var pending in snapshot.PendingFiles)
         {
             StageFile(pending);
@@ -203,6 +229,7 @@ public sealed class EditChangeSet
         _dirtyTables.Clear();
         _dirtyModuleMetadata.Clear();
         _pendingFiles.Clear();
+        _talkEdits.Clear();
         _workspaceModuleChanges.Clear();
     }
 

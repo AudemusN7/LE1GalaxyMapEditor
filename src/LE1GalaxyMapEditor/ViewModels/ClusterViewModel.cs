@@ -11,15 +11,11 @@ public sealed class ClusterViewModel : MapViewModelBase
         IReadOnlyList<HierarchyNodeViewModel> systems,
         Action<HierarchyNodeViewModel> select,
         Action<HierarchyNodeViewModel> enterSystem,
-        ImageSource? backgroundTexture)
+        ImageSource? backgroundTexture) : base(select)
     {
         Cluster = cluster;
         Systems = systems;
         _backgroundTexture = backgroundTexture;
-        SelectCommand = new RelayCommand<HierarchyNodeViewModel>(node =>
-        {
-            if (node is not null) select(node);
-        });
         EnterSystemCommand = new RelayCommand<HierarchyNodeViewModel>(node =>
         {
             if (node is not null) enterSystem(node);
@@ -35,7 +31,7 @@ public sealed class ClusterViewModel : MapViewModelBase
         private set => SetProperty(ref _backgroundTexture, value);
     }
 
-    public RelayCommand<HierarchyNodeViewModel> SelectCommand { get; }
+    public override string Summary => CountLabel(Systems.Count, "system");
     public RelayCommand<HierarchyNodeViewModel> EnterSystemCommand { get; }
 
     public void UpdateBackgroundTexture(ImageSource? backgroundTexture)

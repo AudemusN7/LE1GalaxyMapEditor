@@ -17,7 +17,8 @@ public readonly record struct GalaxyMapSourceCell(
     string Text,
     int IntValue = 0,
     float FloatValue = 0,
-    string? NameValue = null)
+    string? NameValue = null,
+    int NameNumber = 0)
 {
     public static GalaxyMapSourceCell Csv(string? value)
         => new(GalaxyMapCellType.Text, value ?? string.Empty);
@@ -28,8 +29,12 @@ public readonly record struct GalaxyMapSourceCell(
     public static GalaxyMapSourceCell Float(float value)
         => new(GalaxyMapCellType.Float, value.ToString("R", System.Globalization.CultureInfo.InvariantCulture), FloatValue: value);
 
-    public static GalaxyMapSourceCell Name(string? value)
-        => new(GalaxyMapCellType.Name, value ?? string.Empty, NameValue: value ?? string.Empty);
+    // "Landing_2" may be a literal name or "Landing" with instance 3.
+    // The display token alone cannot reproduce an untouched PCC cell.
+    public static GalaxyMapSourceCell Name(string? value, int number = 0)
+        => new(GalaxyMapCellType.Name,
+            number > 0 ? FormattableString.Invariant($"{value}_{number - 1}") : value ?? string.Empty,
+            NameValue: value ?? string.Empty, NameNumber: number);
 
     public static GalaxyMapSourceCell Null()
         => new(GalaxyMapCellType.Null, string.Empty);
@@ -48,204 +53,119 @@ public sealed class CsvRowSnapshot
 {
     public const string RowIdColumnName = "Row ID";
 
-    private readonly string[] _headers;
-    private readonly string[] _originalValues;
-    private readonly GalaxyMapSourceCell[] _originalCells;
-    private readonly HashSet<string> _dirtyColumns;
-    private readonly ReadOnlyCollection<string> _headerView;
-    private readonly ReadOnlyCollection<string> _valueView;
-    private readonly ReadOnlyCollection<GalaxyMapSourceCell> _cellView;
+    private readonly SourceColumnLayout _columns;
+    private HashSet<string>? _dirtyColumns;
 
     public CsvRowSnapshot(
         string sourceName,
         int sourceRowNumber,
         IEnumerable<string> headers,
         IEnumerable<string> originalValues)
-        : this(
-            sourceName,
-            sourceRowNumber,
-            headers,
-            originalValues.Select(GalaxyMapSourceCell.Csv),
-            [])
+        : this(sourceName, sourceRowNumber, new SourceColumnLayout(headers),
+            originalValues.Select(GalaxyMapSourceCell.Csv).ToArray())
     {
     }
 
     private CsvRowSnapshot(
         string sourceName,
         int sourceRowNumber,
-        IEnumerable<string> headers,
-        IEnumerable<GalaxyMapSourceCell> originalCells,
-        IEnumerable<string> dirtyColumns)
+        SourceColumnLayout columns,
+        GalaxyMapSourceCell[] cells,
+        string[]? values = null)
     {
+        if (columns.Headers.Count != cells.Length)
+            throw new ArgumentException("Source headers and row values must have the same length.");
+
         SourceName = sourceName ?? string.Empty;
         SourceRowNumber = sourceRowNumber;
-        _headers = headers.ToArray();
-        _originalCells = originalCells.ToArray();
-        _originalValues = _originalCells.Select(cell => cell.Text).ToArray();
-        if (_headers.Length != _originalCells.Length)
-        {
-            throw new ArgumentException("Source headers and row values must have the same length.");
-        }
-
-        _dirtyColumns = new HashSet<string>(dirtyColumns, StringComparer.OrdinalIgnoreCase);
-        _headerView = Array.AsReadOnly(_headers);
-        _valueView = Array.AsReadOnly(_originalValues);
-        _cellView = Array.AsReadOnly(_originalCells);
+        _columns = columns;
+        OriginalCells = Array.AsReadOnly(cells);
+        OriginalValues = Array.AsReadOnly(values ?? Array.ConvertAll(cells, static cell => cell.Text));
     }
 
-    private CsvRowSnapshot(
-        string sourceName,
-        int sourceRowNumber,
-        string[] headers,
-        string[] originalValues,
-        GalaxyMapSourceCell[] originalCells,
-        ReadOnlyCollection<string> headerView,
-        ReadOnlyCollection<string> valueView,
-        ReadOnlyCollection<GalaxyMapSourceCell> cellView,
-        IEnumerable<string> dirtyColumns)
+    private CsvRowSnapshot(CsvRowSnapshot source, bool copyDirtyColumns)
     {
-        SourceName = sourceName;
-        SourceRowNumber = sourceRowNumber;
-        _headers = headers;
-        _originalValues = originalValues;
-        _originalCells = originalCells;
-        _dirtyColumns = new HashSet<string>(dirtyColumns, StringComparer.OrdinalIgnoreCase);
-        _headerView = headerView;
-        _valueView = valueView;
-        _cellView = cellView;
+        SourceName = source.SourceName;
+        SourceRowNumber = source.SourceRowNumber;
+        _columns = source._columns;
+        OriginalCells = source.OriginalCells;
+        OriginalValues = source.OriginalValues;
+        if (copyDirtyColumns && source._dirtyColumns is not null)
+            _dirtyColumns = new HashSet<string>(source._dirtyColumns, StringComparer.OrdinalIgnoreCase);
     }
 
     public string SourceName { get; }
     public int SourceRowNumber { get; }
-    public IReadOnlyList<string> Headers => _headerView;
-    public IReadOnlyList<string> OriginalValues => _valueView;
-    public IReadOnlyList<GalaxyMapSourceCell> OriginalCells => _cellView;
-    public IReadOnlySet<string> DirtyColumns => _dirtyColumns;
-    public bool HasChanges => _dirtyColumns.Count > 0;
+    public IReadOnlyList<string> Headers => _columns.Headers;
+    public IReadOnlyList<string> OriginalValues { get; }
+    public IReadOnlyList<GalaxyMapSourceCell> OriginalCells { get; }
+    public IReadOnlySet<string> DirtyColumns =>
+        (IReadOnlySet<string>?)_dirtyColumns ?? System.Collections.Frozen.FrozenSet<string>.Empty;
+    public bool HasChanges => _dirtyColumns is { Count: > 0 };
 
     public void MarkDirty(string columnName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(columnName);
-        _dirtyColumns.Add(NormalizeColumnName(columnName));
+        (_dirtyColumns ??= new(StringComparer.OrdinalIgnoreCase)).Add(columnName.Trim());
     }
 
     public bool IsDirty(string columnName)
-        => !string.IsNullOrWhiteSpace(columnName) && _dirtyColumns.Contains(NormalizeColumnName(columnName));
+        => _dirtyColumns is not null && !string.IsNullOrWhiteSpace(columnName) &&
+           _dirtyColumns.Contains(columnName.Trim());
 
     public string? GetOriginalValue(string columnName)
-    {
-        var index = FindColumnIndex(columnName);
-        return index >= 0 ? _originalValues[index] : null;
-    }
+        => _columns.TryFind(columnName, out var index) ? OriginalValues[index] : null;
 
     public GalaxyMapSourceCell? GetOriginalCell(string columnName)
-    {
-        var index = FindColumnIndex(columnName);
-        return index >= 0 ? _originalCells[index] : null;
-    }
+        => _columns.TryFind(columnName, out var index) ? OriginalCells[index] : null;
 
-    public CsvRowSnapshot Clone()
-        => new(
-            SourceName,
-            SourceRowNumber,
-            _headers,
-            _originalValues,
-            _originalCells,
-            _headerView,
-            _valueView,
-            _cellView,
-            _dirtyColumns);
+    public CsvRowSnapshot Clone() => new(this, copyDirtyColumns: true);
 
-    /// <summary>
-    /// Creates the pristine snapshot used when materialising a same-ID override.
-    /// The editor marks only the newly changed column dirty afterwards.
-    /// </summary>
-    public CsvRowSnapshot CloneForOverride()
-        => new(
-            SourceName,
-            SourceRowNumber,
-            _headers,
-            _originalValues,
-            _originalCells,
-            _headerView,
-            _valueView,
-            _cellView,
-            []);
+    public CsvRowSnapshot CloneForOverride() => new(this, copyDirtyColumns: false);
 
-    /// <summary>
-    /// Transfers arrays created by the CSV parser into an immutable snapshot.
-    /// The parser never mutates these arrays after this call, so later row clones
-    /// can safely share them and allocate only their independent dirty-column set.
-    /// </summary>
+    // Only parsers and writers transfer owned arrays here. Public construction
+    // above copies caller data. Clones share immutable cells and header indexes.
     internal static CsvRowSnapshot FromParsedRow(
-        string sourceName,
-        int sourceRowNumber,
-        string[] headers,
-        string[] originalValues)
-    {
-        ArgumentNullException.ThrowIfNull(headers);
-        ArgumentNullException.ThrowIfNull(originalValues);
-        if (headers.Length != originalValues.Length)
-        {
-            throw new ArgumentException("CSV headers and row values must have the same length.");
-        }
+        string sourceName, int sourceRowNumber, CsvTableSchema schema, string[] values)
+        => new(sourceName, sourceRowNumber, schema.Columns,
+            Array.ConvertAll(values, GalaxyMapSourceCell.Csv), values);
 
-        return new CsvRowSnapshot(
-            sourceName ?? string.Empty,
-            sourceRowNumber,
-            headers,
-            originalValues.Select(GalaxyMapSourceCell.Csv).ToArray(),
-            []);
+    internal static CsvRowSnapshot FromTypedRow(
+        string sourceName, int sourceRowNumber, CsvTableSchema schema, GalaxyMapSourceCell[] cells)
+        => new(sourceName, sourceRowNumber, schema.Columns, cells);
+}
+
+/// <summary>One case-insensitive name index per table, including the unnamed ID column.</summary>
+internal sealed class SourceColumnLayout
+{
+    private readonly Dictionary<string, int> _indexes;
+
+    public SourceColumnLayout(IEnumerable<string> headers)
+    {
+        Headers = Array.AsReadOnly(headers.ToArray());
+        _indexes = new(Headers.Count, StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < Headers.Count; index++)
+        {
+            var header = index == 0 && string.IsNullOrWhiteSpace(Headers[index])
+                ? CsvRowSnapshot.RowIdColumnName : Headers[index];
+            _indexes.TryAdd(header, index);
+        }
     }
 
-    internal static CsvRowSnapshot FromPccRow(
-        string sourceName,
-        int sourceRowNumber,
-        string[] headers,
-        GalaxyMapSourceCell[] originalCells)
+    public IReadOnlyList<string> Headers { get; }
+
+    public bool TryFind(string columnName, out int index)
     {
-        ArgumentNullException.ThrowIfNull(headers);
-        ArgumentNullException.ThrowIfNull(originalCells);
-        return new CsvRowSnapshot(
-            sourceName ?? string.Empty,
-            sourceRowNumber,
-            headers,
-            originalCells,
-            []);
+        index = -1;
+        return !string.IsNullOrWhiteSpace(columnName) &&
+               (_indexes.TryGetValue(columnName, out index) || _indexes.TryGetValue(columnName.Trim(), out index));
     }
-
-    private int FindColumnIndex(string columnName)
-    {
-        if (string.IsNullOrWhiteSpace(columnName))
-        {
-            return -1;
-        }
-
-        var normalized = NormalizeColumnName(columnName);
-        for (var index = 0; index < _headers.Length; index++)
-        {
-            var header = index == 0 && string.IsNullOrWhiteSpace(_headers[index])
-                ? RowIdColumnName
-                : _headers[index];
-            if (string.Equals(header, normalized, StringComparison.OrdinalIgnoreCase))
-            {
-                return index;
-            }
-        }
-
-        return -1;
-    }
-
-    private static string NormalizeColumnName(string columnName)
-        => string.Equals(columnName.Trim(), RowIdColumnName, StringComparison.OrdinalIgnoreCase)
-            ? RowIdColumnName
-            : columnName.Trim();
 }
 
 /// <summary>Column and physical-source metadata for one galaxy-map table.</summary>
 public sealed class CsvTableSchema
 {
-    private readonly ReadOnlyCollection<string> _headers;
+    internal SourceColumnLayout Columns { get; }
     private readonly IReadOnlyDictionary<string, GalaxyMapCellType> _defaultCellTypes;
 
     public CsvTableSchema(
@@ -255,20 +175,20 @@ public sealed class CsvTableSchema
         GalaxyMapTableSourceIdentity? sourceIdentity = null)
     {
         Table = table;
-        _headers = Array.AsReadOnly(headers.ToArray());
-        if (_headers.Count == 0)
+        Columns = new SourceColumnLayout(headers);
+        if (Headers.Count == 0)
         {
             throw new ArgumentException("A CSV table schema must contain at least its Row ID column.", nameof(headers));
         }
 
-        _defaultCellTypes = new Dictionary<string, GalaxyMapCellType>(
+        _defaultCellTypes = new ReadOnlyDictionary<string, GalaxyMapCellType>(new Dictionary<string, GalaxyMapCellType>(
             defaultCellTypes ?? new Dictionary<string, GalaxyMapCellType>(),
-            StringComparer.OrdinalIgnoreCase);
+            StringComparer.OrdinalIgnoreCase));
         SourceIdentity = sourceIdentity;
     }
 
     public GalaxyMapTable Table { get; }
-    public IReadOnlyList<string> Headers => _headers;
+    public IReadOnlyList<string> Headers => Columns.Headers;
     public IReadOnlyDictionary<string, GalaxyMapCellType> DefaultCellTypes => _defaultCellTypes;
     public GalaxyMapTableSourceIdentity? SourceIdentity { get; }
 

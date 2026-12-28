@@ -13,6 +13,9 @@ public partial class BaseGameSettingsWindow : Window
         DarkTitleBar.Apply(this);
         LocaleBox.ItemsSource = GalaxyMapModule.SupportedTlkLocales.OrderBy(value => value.ToString());
         LocaleBox.SelectedItem = locale;
+        Ranges.SetRanges(new ModuleIdReservations(
+            Cluster: new(1, 20), System: new(1, 47), Planet: new(1, 2033), Map: new(0, 200), Relay: new(0, 16)),
+            readOnly: true);
     }
 
     public MELocalization SelectedLocale { get; private set; }

@@ -28,6 +28,7 @@ public static class LegendaryExplorerCoreService
                 objectDBsToLoad: [MEGame.LE1],
                 usePropertyDBLazyLoad: true);
             LE1Directory.ReloadDefaultGamePath();
+            Rendering.PlanetPreviewRenderer.GameSceneProvider = PlanetGameSceneLoader.Load;
             _initialized = true;
         }
     }

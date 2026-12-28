@@ -33,7 +33,7 @@ internal static partial class Program
         WithTemporaryDirectory(parent =>
         {
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(viewModel.CreateModule(parent, "Relay Redirect", "RELAY_REDIRECT", ModuleColor.Red,
@@ -77,7 +77,7 @@ internal static partial class Program
         {
             var settingsPath = Path.Combine(parent, "workspace.json");
             var first = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(settingsPath));
             True(first.LoadBuiltIn(), "first BASEGAME load");
             True(first.CreateModule(parent, "Remembered Module", "REMEMBERED", ModuleColor.Green,
@@ -115,7 +115,7 @@ internal static partial class Program
                 """, new UTF8Encoding(false));
 
             var restored = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(settingsPath),
                 confirmAction: _ => true);
             True(restored.LoadRememberedWorkspace(), "remembered workspace restores cleanly");
@@ -159,7 +159,7 @@ internal static partial class Program
             var movedFolder = moduleFolder + "_moved";
             Directory.Move(moduleFolder, movedFolder);
             var missing = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(settingsPath));
             True(!missing.LoadRememberedWorkspace(), "missing module flags startup failure");
             True(missing.HasError, "missing module raises visible error flag");
@@ -178,7 +178,7 @@ internal static partial class Program
         {
             var selectedTarget = "MODULE_A";
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 (_, modules) => modules.Single(module => module.Tag == selectedTarget));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
@@ -228,7 +228,7 @@ internal static partial class Program
             string? confirmation = null;
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(settingsPath),
                 confirmAction: message =>
                 {
@@ -277,7 +277,7 @@ internal static partial class Program
             var sourceSettings = Path.Combine(parent, "source-workspace.json");
             var source = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(sourceSettings));
             True(source.LoadBuiltIn(), "source BASEGAME loads");
             True(source.CreateModule(parent, "Open Test", "OPEN_TEST", ModuleColor.Cyan,
@@ -289,7 +289,7 @@ internal static partial class Program
             var allowCommit = false;
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(settingsPath),
                 confirmAction: _ => true,
                 commitReviewAction: preview =>
@@ -338,7 +338,7 @@ internal static partial class Program
         WithTemporaryDirectory(parent =>
         {
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(viewModel.CreateModule(parent, "Texture Module", "TEXTURE_MODULE", ModuleColor.Purple,
@@ -347,11 +347,12 @@ internal static partial class Program
             var nebulaSystem = viewModel.Document!.Systems.First(system => system.ShowNebula == 1 && system.Cluster is not null);
             var cluster = nebulaSystem.Cluster!;
             FindNode(viewModel, row => row is Cluster candidate && candidate.RowId == cluster.RowId).IsSelected = true;
-            var sourceTexture = Path.Combine(FindTextureDirectory(), "stars_bg.jpg");
+            var sourceTexture = Path.Combine(parent, "sample.jpg");
+            File.WriteAllBytes(sourceTexture, TestImage(jpeg: true));
             True(viewModel.StageClusterTexture(cluster, viewModel.ActiveModule!, sourceTexture),
                 "JPEG module texture is staged");
             var expectedPath = Path.Combine(viewModel.ActiveModule!.FolderPath!, "textures",
-                $"Cluster_{cluster.RowId}_stars_bg.jpg");
+                $"Cluster_{cluster.RowId}_sample.jpg");
             True(!File.Exists(expectedPath), "texture copy waits for Commit");
             True(viewModel.CurrentViewModel is ClusterViewModel { BackgroundTexture: not null },
                 "staged Cluster texture previews immediately");
@@ -371,9 +372,9 @@ internal static partial class Program
             True(viewModel.CommitPendingChanges(), "texture metadata commit succeeds");
             True(File.Exists(expectedPath), "texture is copied into module textures folder on Commit");
             var reloaded = new GalaxyMapModuleManifestStore().Load(viewModel.ActiveModule.FolderPath!);
-            Equal("textures/Cluster_" + cluster.RowId + "_stars_bg.jpg",
+            Equal("textures/Cluster_" + cluster.RowId + "_sample.jpg",
                 reloaded.ClusterTextureLinks[cluster.RowId], "manifest stores Cluster texture link");
-            NotNull(new GalaxyMapTextureService(FindTextureDirectory()).GetModuleClusterTexture(reloaded, cluster.RowId),
+            NotNull(new GalaxyMapTextureService().GetModuleClusterTexture(reloaded, cluster.RowId),
                 "committed module texture resolves independently of a Cluster row override");
 
             const string customPlanetPath = "BIOA_TEXTURE_MODULE_T.CustomPlanet01";
@@ -578,12 +579,10 @@ internal static partial class Program
         Equal(4, document.GetRelaysForCluster(horseHead).Count(relay => relay.IsResolved),
             "Horse Head visible Relay connections");
 
-        Equal("Cluster03.jpg",
-            GalaxyMapTextureService.ResolveClusterAssetName(document.ClustersByRowId[1].Background)!,
+        Equal("BIOA_GalaxyMap_T.Cluster03", document.ClustersByRowId[1].Background!,
             "Serpent uses its CSV-linked Cluster03 background");
-        True(document.Clusters.All(cluster =>
-                GalaxyMapTextureService.ResolveClusterAssetName(cluster.Background) is not null),
-            "every real Cluster background reference resolves to an asset name");
+        True(document.Clusters.All(cluster => cluster.Background.StartsWith("BIOA_GalaxyMap_T.Cluster", StringComparison.OrdinalIgnoreCase)),
+            "every real Cluster points to a galaxy-map package texture");
 
         var citadel = document.PlanetsByRowId[1];
         NotNull(citadel.PlotPlanet, "Citadel PlotPlanet");

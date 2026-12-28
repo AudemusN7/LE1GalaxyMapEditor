@@ -10,6 +10,12 @@ public sealed record PlanetAppearanceRandomizationResult(
     IReadOnlyList<string> CustomTexturePaths,
     int Seed);
 
+/// <summary>A null group set includes all visual groups. Keys are the material schema's group names.</summary>
+public sealed record PlanetRandomizationOptions(
+    int Strength = 100,
+    bool PreserveTextures = false,
+    IReadOnlySet<string>? Groups = null);
+
 /// <summary>
 /// Produces coherent variations of deduplicated, conservative BASEGAME planet
 /// appearances. Values which interact in the material remain inherited as a
@@ -54,12 +60,22 @@ public static class PlanetAppearanceRandomizer
         PlanetAppearance current,
         IEnumerable<Planet> baseGamePlanets,
         int? seed = null,
-        IEnumerable<PlanetTextureLink>? customTextures = null)
+        IEnumerable<PlanetTextureLink>? customTextures = null,
+        PlanetRandomizationOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(current);
         ArgumentNullException.ThrowIfNull(baseGamePlanets);
 
-        var currentSignature = VisualSignature(current);
+        options ??= new();
+        if (options.Strength is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(options));
+        var selected = PlanetAppearanceSchema.Properties.Where(property =>
+            property.Editor != PlanetAppearanceEditorKind.Shader &&
+            property.Id is not ("SunColor0" or "Brightness0") &&
+            (options.Groups is null || options.Groups.Contains(property.Group)) &&
+            (!options.PreserveTextures || property.Editor != PlanetAppearanceEditorKind.Texture)).ToArray();
+        if (selected.Length == 0) throw new InvalidOperationException("Unlock a material group before randomising.");
+
+        var selectedColumns = selected.SelectMany(property => property.Columns).ToArray();
         var donors = baseGamePlanets
             .Where(PlanetAppearanceCodec.IsAppearanceCapable)
             .Select(planet => (Planet: planet, Appearance: PlanetAppearanceCodec.Decode(planet)))
@@ -74,27 +90,105 @@ public static class PlanetAppearanceRandomizer
         }
 
         var alternatives = donors
-            .Where(candidate => !string.Equals(
-                VisualSignature(candidate.Appearance),
-                currentSignature,
-                StringComparison.Ordinal))
+            .Where(candidate => selectedColumns.Any(column => candidate.Appearance[column] != current[column]))
             .ToArray();
         var pool = alternatives.Length > 0 ? alternatives : donors;
         var actualSeed = seed ?? Random.Shared.Next(0, int.MaxValue);
         var random = new Random(actualSeed);
         var donor = pool[random.Next(pool.Length)];
 
-        var result = current.Clone();
-        result.CopyVisualsFrom(donor.Appearance);
-        var selectedCustomTextures = ApplyCustomTextures(result, customTextures, random);
-        MutateCoherently(result, random);
+        var variation = donor.Appearance.Clone();
+        var selectedCustomTextures = ApplyCustomTextures(variation, customTextures, random);
+        MutateCoherently(variation, random);
+        var result = Blend(current, variation, selected, options.Strength, random);
 
         return new PlanetAppearanceRandomizationResult(
             result,
             donor.Planet.DisplayName,
             donor.Planet.RowId,
-            selectedCustomTextures,
+            selectedCustomTextures.Where(path => selected.Any(property =>
+                property.Editor == PlanetAppearanceEditorKind.Texture &&
+                string.Equals(result[property.Id], path, StringComparison.OrdinalIgnoreCase))).ToArray(),
             actualSeed);
+    }
+
+    private static PlanetAppearance Blend(
+        PlanetAppearance current,
+        PlanetAppearance variation,
+        PlanetAppearancePropertyDefinition[] selected,
+        int strength,
+        Random random)
+    {
+        var result = current.Clone();
+        if (strength == 0) return result;
+
+        var weight = strength / 100d;
+        // Texture references are discrete. Move a group's masks together instead of
+        // rolling a different probability for each channel in a packed set.
+        foreach (var group in selected.GroupBy(property => property.Group))
+        {
+            var changeTextures = strength == 100 || random.NextDouble() < weight;
+            foreach (var property in group)
+            foreach (var column in property.Columns)
+            {
+                var before = current[column];
+                var after = variation[column];
+                if (before == after) continue;
+                if (strength == 100)
+                    result[column] = after;
+                else if (property.Editor == PlanetAppearanceEditorKind.Texture)
+                {
+                    if (changeTextures) result[column] = after;
+                }
+                else if (property.Editor == PlanetAppearanceEditorKind.PackedColor)
+                    result[column] = BlendLight(before, after, weight);
+                else if (TryDouble(before, out var oldValue) && TryDouble(after, out var newValue) &&
+                         oldValue != newValue && Math.Abs(oldValue) <= float.MaxValue)
+                    Set(result, column, oldValue + (newValue - oldValue) * weight);
+            }
+        }
+        if (strength < 100) LimitBlendedEnergy(current, result, selected);
+        return result;
+    }
+
+    private static string BlendLight(string before, string after, double weight)
+    {
+        if (!long.TryParse(before, CultureInfo.InvariantCulture, out var from) ||
+            !long.TryParse(after, CultureInfo.InvariantCulture, out var to)) return before;
+        var packed = (uint)from & 0xff000000;
+        for (var shift = 0; shift < 24; shift += 8)
+        {
+            var a = (from >> shift) & 255;
+            var b = (to >> shift) & 255;
+            packed |= (uint)Math.Round(a + (b - a) * weight) << shift;
+        }
+        return packed == (uint)from ? before : unchecked((int)packed).ToString(CultureInfo.InvariantCulture);
+    }
+
+    // A bright colour paired with a faint mixer in one donor and the inverse
+    // in another can make their midpoint brighter than either endpoint.
+    private static void LimitBlendedEnergy(
+        PlanetAppearance original, PlanetAppearance result, PlanetAppearancePropertyDefinition[] selected)
+    {
+        bool Includes(string id) => selected.Any(property => property.Id == id);
+        var limit = Math.Max(MaximumAtmosphereEnergy, AtmosphereEnergy(original));
+        if (Includes("Atmosphere_Color") && AtmosphereEnergy(result) > limit)
+            RestoreColorMixerEnergy(result, "Atmosphere_Color", "Atmosphere_Mixer", limit);
+        limit = Math.Max(MaximumHorizonEnergy, HorizonEnergy(original));
+        if (Includes("Horizon_Atmosphere_Color") && HorizonEnergy(result) > limit)
+            RestoreScalarEnergy(result, "Horizon_Atmosphere_Color", "Horizon_Atmosphere_Intensity", limit);
+        limit = Math.Max(MaximumCoronaEnergy, CoronaEnergy(original));
+        if (Includes("Corona_Color") && CoronaEnergy(result) > limit)
+            RestoreScalarEnergy(result, "Corona_Color", "Opacity", limit);
+        limit = Math.Max(MaximumCityEnergy, CityEnergy(original));
+        if (Includes("City_Emissive_Color") && CityEnergy(result) > limit)
+            RestoreColorMixerEnergy(result, "City_Emissive_Color", "City_Emissive_Mixer", limit);
+        if (!Includes("SunColor1")) return;
+        for (var light = 1; light <= 2; light++)
+        {
+            limit = Math.Max(light == 1 ? MaximumLight1Energy : MaximumLight2Energy, LightEnergy(original, light));
+            if (LightEnergy(result, light) > limit) RestoreLightEnergy(result, light, limit);
+        }
     }
 
     private static IReadOnlyList<string> ApplyCustomTextures(

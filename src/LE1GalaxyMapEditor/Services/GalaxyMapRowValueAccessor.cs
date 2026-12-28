@@ -29,7 +29,13 @@ public static class GalaxyMapRowValueAccessor
             return row.RowId;
         }
 
-        var known = row switch
+        // Most cells in the Planet table are material fields. Use their
+        // existing ordinal-ignore-case index instead of uppercasing every name.
+        if (row.ExtraFields.TryGetValue(column, out var extra) &&
+            !GalaxyMapTableReader.KnownColumns(row.Table).Contains(column))
+            return extra;
+
+        return row switch
         {
             Cluster cluster => ClusterValue(cluster, column),
             GalaxySystem system => SystemValue(system, column),
@@ -37,11 +43,8 @@ public static class GalaxyMapRowValueAccessor
             PlotPlanetEntry plotPlanet => PlotPlanetValue(plotPlanet, column),
             MapEntry map => MapValue(map, column),
             RelayConnection relay => RelayValue(relay, column),
-            _ => Missing.Value
+            _ => null
         };
-        return ReferenceEquals(known, Missing.Value)
-            ? row.ExtraFields.GetValueOrDefault(column)
-            : known;
     }
 
     public static string PropertyName(GalaxyMapRow row, string column)
@@ -59,7 +62,7 @@ public static class GalaxyMapRowValueAccessor
             (MapEntry, "MAP") => nameof(MapEntry.MapName),
             (RelayConnection, "STARTCLUSTER") => nameof(RelayConnection.StartClusterEncoded),
             (RelayConnection, "ENDCLUSTER") => nameof(RelayConnection.EndClusterEncoded),
-            _ when IsKnownColumn(row, column) => column,
+            _ when GalaxyMapTableReader.KnownColumns(row.Table).Contains(column) => column,
             _ => $"ExtraFields[{column}]"
         };
     }
@@ -185,18 +188,6 @@ public static class GalaxyMapRowValueAccessor
         }
     }
 
-    private static bool IsKnownColumn(GalaxyMapRow row, string column)
-        => !ReferenceEquals(row switch
-        {
-            Cluster cluster => ClusterValue(cluster, column),
-            GalaxySystem system => SystemValue(system, column),
-            Planet planet => PlanetValue(planet, column),
-            PlotPlanetEntry plotPlanet => PlotPlanetValue(plotPlanet, column),
-            MapEntry map => MapValue(map, column),
-            RelayConnection relay => RelayValue(relay, column),
-            _ => Missing.Value
-        }, Missing.Value);
-
     private static bool IsRowId(string column)
         => string.Equals(column, CsvRowSnapshot.RowIdColumnName, StringComparison.OrdinalIgnoreCase);
 
@@ -228,14 +219,14 @@ public static class GalaxyMapRowValueAccessor
     {
         "LABEL" => row.Label, "X" => row.X, "Y" => row.Y, "NAME" => row.Name,
         "NAMETEXT" => row.NameText, "SPHERESIZE" => row.SphereSize, "BACKGROUND" => row.Background,
-        _ => Missing.Value
+        _ => null
     };
 
     private static object? SystemValue(GalaxySystem row, string column) => column.ToUpperInvariant() switch
     {
         "LABEL" => row.Label, "CLUSTER" => row.ClusterRowId, "X" => row.X, "Y" => row.Y,
         "NAME" => row.Name, "NAMETEXT" => row.NameText, "SCALE" => row.Scale, "SHOWNEBULA" => row.ShowNebula,
-        _ => Missing.Value
+        _ => null
     };
 
     private static object? PlanetValue(Planet row, string column) => column.ToUpperInvariant() switch
@@ -246,22 +237,22 @@ public static class GalaxyMapRowValueAccessor
         "SCALE" => row.Scale, "RINGCOLOR" => row.RingColor, "ORBITRING" => row.OrbitRing,
         "SYSTEMLEVELTYPE" => row.SystemLevelType, "PLANETLEVELTYPE" => row.PlanetLevelType,
         "EVENT" => row.Event, "IMAGEINDEX" => row.ImageIndex,
-        _ => Missing.Value
+        _ => null
     };
 
     private static object? PlotPlanetValue(PlotPlanetEntry row, string column) => column.ToUpperInvariant() switch
     {
-        "CODE" => row.Code, "NAME" => row.Name, "NAMETEXT" => row.NameText, _ => Missing.Value
+        "CODE" => row.Code, "NAME" => row.Name, "NAMETEXT" => row.NameText, _ => null
     };
 
     private static object? MapValue(MapEntry row, string column) => column.ToUpperInvariant() switch
     {
-        "MAP" => row.MapName, "STARTPOINT" => row.StartPoint, _ => Missing.Value
+        "MAP" => row.MapName, "STARTPOINT" => row.StartPoint, _ => null
     };
 
     private static object? RelayValue(RelayConnection row, string column) => column.ToUpperInvariant() switch
     {
-        "STARTCLUSTER" => row.StartClusterEncoded, "ENDCLUSTER" => row.EndClusterEncoded, _ => Missing.Value
+        "STARTCLUSTER" => row.StartClusterEncoded, "ENDCLUSTER" => row.EndClusterEncoded, _ => null
     };
 
     private static void SetClusterValue(Cluster row, string column, object? value)
@@ -353,9 +344,4 @@ public static class GalaxyMapRowValueAccessor
 
     private static void SetExtra(GalaxyMapRow row, string column, object? value)
         => row.SetExtraField(column, Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty);
-
-    private static class Missing
-    {
-        public static readonly object Value = new();
-    }
 }

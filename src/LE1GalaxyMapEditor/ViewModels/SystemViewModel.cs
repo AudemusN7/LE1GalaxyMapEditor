@@ -1,4 +1,3 @@
-using LE1GalaxyMapEditor.Infrastructure;
 using LE1GalaxyMapEditor.Models;
 using System.Windows.Media;
 
@@ -11,16 +10,12 @@ public sealed class SystemViewModel : MapViewModelBase
         IReadOnlyList<HierarchyNodeViewModel> planets,
         Action<HierarchyNodeViewModel> select,
         ImageSource? backgroundTexture = null,
-        bool usesNebulaBackground = false)
+        bool usesNebulaBackground = false) : base(select)
     {
         System = system;
         Planets = planets;
         BackgroundTexture = backgroundTexture;
         UsesNebulaBackground = usesNebulaBackground;
-        SelectCommand = new RelayCommand<HierarchyNodeViewModel>(node =>
-        {
-            if (node is not null) select(node);
-        });
     }
 
     public GalaxySystem System { get; }
@@ -29,5 +24,5 @@ public sealed class SystemViewModel : MapViewModelBase
     public ImageSource? BackgroundTexture { get; }
     public bool UsesNebulaBackground { get; }
     public double BackgroundScale => UsesNebulaBackground ? 2d : 1d;
-    public RelayCommand<HierarchyNodeViewModel> SelectCommand { get; }
+    public override string Summary => CountLabel(Planets.Count, "system object");
 }

@@ -33,7 +33,7 @@ internal static partial class Program
         WithTemporaryDirectory(parent =>
         {
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(viewModel.CreateModule(parent, "Creation Test", "CREATE_TEST", ModuleColor.Magenta,
@@ -136,7 +136,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads for identity-limit authoring checks");
             True(viewModel.CreateModule(parent, "Identity Limits", "IDENTITY_LIMITS", ModuleColor.Cyan,
@@ -170,7 +170,7 @@ internal static partial class Program
             ClusterLabelRequest? prompted = null;
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 clusterLabelSelector: request =>
                 {
@@ -204,7 +204,7 @@ internal static partial class Program
         WithTemporaryDirectory(parent =>
         {
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(!viewModel.CreateModule(
@@ -245,7 +245,7 @@ internal static partial class Program
         WithTemporaryDirectory(parent =>
         {
             var viewModel = new MainViewModel(new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(viewModel.CreateModule(parent, "Links Test", "LINKS_TEST", ModuleColor.Yellow,
@@ -280,7 +280,7 @@ internal static partial class Program
     {
         WithTemporaryDirectory(parent =>
         {
-            var viewModel = new MainViewModel(new CsvGalaxyMapLoader(), new GalaxyMapTextureService(FindTextureDirectory()),
+            var viewModel = new MainViewModel(new CsvGalaxyMapLoader(), new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")), confirmAction: _ => true);
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(viewModel.CreateModule(parent, "Clone Test", "CLONE_TEST", ModuleColor.Purple, TestReservations()), "module created");
@@ -332,7 +332,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 confirmAction: _ => true);
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
@@ -452,7 +452,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
             True(viewModel.CreateModule(parent, "Drag Test", "DRAG_TEST", ModuleColor.Purple, TestReservations()),
@@ -505,7 +505,7 @@ internal static partial class Program
 
             viewModel.SetShiftDragMode(false);
             True(!viewModel.IsCoordinateOverlayVisible, "coordinate overlay hides after Shift is released");
-            viewModel.ToggleCoordinateGridCommand.Execute(null);
+            viewModel.IsCoordinateGridVisible = true;
             True(viewModel.IsCoordinateOverlayVisible, "grid toggle independently keeps the overlay visible");
         });
     }
@@ -527,7 +527,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 (_, modules) => modules.Single(module => !module.IsReadOnly));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");

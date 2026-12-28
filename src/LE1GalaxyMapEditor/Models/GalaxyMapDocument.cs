@@ -25,6 +25,19 @@ public sealed class GalaxyMapDocument
         = new Dictionary<int, PlotPlanetEntry>();
     public IReadOnlyDictionary<int, MapEntry> MapsByRowId { get; private set; }
         = new Dictionary<int, MapEntry>();
+    public IReadOnlyDictionary<int, RelayConnection> RelaysByRowId { get; private set; }
+        = new Dictionary<int, RelayConnection>();
+
+    internal GalaxyMapRow? Resolve(GalaxyMapRowKey key) => key.Table switch
+    {
+        GalaxyMapTable.Cluster => ClustersByRowId.GetValueOrDefault(key.RowId),
+        GalaxyMapTable.System => SystemsByRowId.GetValueOrDefault(key.RowId),
+        GalaxyMapTable.Planet => PlanetsByRowId.GetValueOrDefault(key.RowId),
+        GalaxyMapTable.PlotPlanet => PlotPlanetsByRowId.GetValueOrDefault(key.RowId),
+        GalaxyMapTable.Map => MapsByRowId.GetValueOrDefault(key.RowId),
+        GalaxyMapTable.Relay => RelaysByRowId.GetValueOrDefault(key.RowId),
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key, null)
+    };
 
     public IReadOnlyList<RelayConnection> GetRelaysForCluster(Cluster cluster)
         => Relays.Where(relay => ReferenceEquals(relay.StartCluster, cluster) || ReferenceEquals(relay.EndCluster, cluster))
@@ -73,6 +86,7 @@ public sealed class GalaxyMapDocument
         PlanetsByRowId = BuildIndex(Planets, "Planet");
         PlotPlanetsByRowId = BuildIndex(PlotPlanets, "PlotPlanet");
         MapsByRowId = BuildIndex(Maps, "Map");
+        RelaysByRowId = BuildIndex(Relays, "Relay");
 
         foreach (var cluster in Clusters)
         {
@@ -139,9 +153,9 @@ public sealed class GalaxyMapDocument
         RelinkRelays();
     }
 
-    private Dictionary<int, T> BuildIndex<T>(IEnumerable<T> rows, string tableName) where T : GalaxyMapRow
+    private Dictionary<int, T> BuildIndex<T>(IReadOnlyCollection<T> rows, string tableName) where T : GalaxyMapRow
     {
-        var result = new Dictionary<int, T>();
+        var result = new Dictionary<int, T>(rows.Count);
         foreach (var row in rows)
         {
             if (!result.TryAdd(row.RowId, row))

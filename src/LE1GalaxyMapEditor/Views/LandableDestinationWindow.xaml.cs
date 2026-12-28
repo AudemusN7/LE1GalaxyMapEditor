@@ -34,22 +34,32 @@ public partial class LandableDestinationWindow : Window
 
     private void Apply_OnClick(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(MapNameBox.Text) || string.IsNullOrWhiteSpace(StartPointBox.Text) || string.IsNullOrWhiteSpace(EventBox.Text))
+        Result = ReadDestination(MapNameBox.Text, StartPointBox.Text, EventBox.Text, ButtonLabelBox.Text,
+            PlotPlanetBox.IsChecked == true, out var error);
+        if (Result is null) ErrorText.Text = error;
+        else DialogResult = true;
+    }
+
+    internal static LandableDestinationRequest? ReadDestination(
+        string map, string startPoint, string remoteEvent, string buttonText, bool plotPlanet, out string error)
+    {
+        if (string.IsNullOrWhiteSpace(map) || string.IsNullOrWhiteSpace(startPoint) || string.IsNullOrWhiteSpace(remoteEvent))
         {
-            ErrorText.Text = "Enter a persistent level, StartPoint and Remote Event.";
-            return;
+            error = "Enter a persistent level, StartPoint and Remote Event.";
+            return null;
         }
+
         int? buttonLabel = null;
-        if (!string.IsNullOrWhiteSpace(ButtonLabelBox.Text))
+        if (!string.IsNullOrWhiteSpace(buttonText))
         {
-            if (!int.TryParse(ButtonLabelBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            if (!int.TryParse(buttonText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
             {
-                ErrorText.Text = "Use button TLK must be a whole number or blank.";
-                return;
+                error = "Use button TLK must be a whole number or blank.";
+                return null;
             }
             buttonLabel = parsed;
         }
-        Result = new LandableDestinationRequest(MapNameBox.Text.Trim(), StartPointBox.Text.Trim(), EventBox.Text.Trim(), buttonLabel, PlotPlanetBox.IsChecked == true);
-        DialogResult = true;
+        error = string.Empty;
+        return new LandableDestinationRequest(map.Trim(), startPoint.Trim(), remoteEvent.Trim(), buttonLabel, plotPlanet);
     }
 }

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Windows.Media;
 using LE1GalaxyMapEditor.Infrastructure;
 using LE1GalaxyMapEditor.Models;
 using LE1GalaxyMapEditor.Services;
@@ -14,7 +15,8 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
 
     private readonly Action<HierarchyNodeViewModel> _selectedAction;
     private bool _isSelected;
-    private bool _isExpanded = true;
+    private bool _isExpanded;
+    private bool? _expandedBeforeSearch;
     private bool _isVisible = true;
     private bool _suppressSelectedAction;
 
@@ -63,6 +65,7 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
     {
         Item = new GalaxyRootItem();
         IsGalaxyRoot = true;
+        _isExpanded = true;
         _selectedAction = selectedAction;
         SupportsAddChild = addChildAction is not null;
         AddChildCommand = SupportsAddChild
@@ -77,6 +80,20 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
         Func<bool>? canAddChild = null)
         => new(selectedAction, addChildAction, canAddChild);
 
+    private ImageSource? _planetThumbnail;
+    public ImageSource? PlanetThumbnail
+    {
+        get => _planetThumbnail;
+        internal set => SetProperty(ref _planetThumbnail, value);
+    }
+
+    private ImageSource? _horizonPreview;
+    public ImageSource? HorizonPreview
+    {
+        get => _horizonPreview;
+        internal set => SetProperty(ref _horizonPreview, value);
+    }
+
     public GalaxyMapRow Item { get; private set; }
     public GalaxyMapRow? Model => IsGalaxyRoot ? null : Item;
     public HierarchyNodeViewModel? Parent { get; }
@@ -87,21 +104,10 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
     public int InstanceCount { get; private set; }
     public bool HasMultipleInstances => InstanceCount > 1;
 
-    public string DisplayName => IsGalaxyRoot ? "The Milky Way" : Item switch
-    {
-        Cluster cluster => cluster.DisplayName,
-        GalaxySystem system => system.DisplayName,
-        Planet planet => planet.DisplayName,
-        _ => $"Row {Item.RowId}"
-    };
+    public string DisplayName => IsGalaxyRoot ? "The Milky Way"
+        : Item is GalaxyMapMarker marker ? marker.DisplayName : $"Row {Item.RowId}";
 
-    public string ItemType => IsGalaxyRoot ? "Galaxy" : Item switch
-    {
-        Cluster => "Cluster",
-        GalaxySystem => "System",
-        Planet => "Planet",
-        _ => "Row"
-    };
+    public string ItemType => IsGalaxyRoot ? "Galaxy" : Item is GalaxyMapMarker ? Item.Table.ToString() : "Row";
 
     public string Icon => IsGalaxyRoot ? "\u273A" : Item switch
     {
@@ -120,7 +126,10 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
     public string ModuleTag => IsGalaxyRoot
         ? GalaxyMapModule.BaseGameTag
         : Item.Origin?.ModuleTag ?? GalaxyMapModule.BaseGameTag;
-    public bool IsModuleOverride => !IsGalaxyRoot && Item.Origin?.OverridesLowerLayer == true;
+    // A mounted tag remains the identity used in search, tooltips and saves.
+    // In a deep branch the common LE1 folder prefix obscures the useful part.
+    public string ModuleCaption => ModuleTag.StartsWith("DLC_MOD_", StringComparison.OrdinalIgnoreCase)
+        && ModuleTag.Length > 8 ? ModuleTag[8..] : ModuleTag;
     public RelayCommand? CloneCommand { get; }
     public RelayCommand? DeleteCommand { get; }
     public RelayCommand? MoveCommand { get; }
@@ -135,13 +144,8 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
     };
     public bool SupportsParentMove { get; }
     public bool SupportsPlanetDesigner => Item is Planet planet && PlanetAppearanceCodec.IsAppearanceCapable(planet);
-    public bool IsNearBottomEdge => Item switch
-    {
-        Cluster cluster => cluster.Y >= 0.97,
-        GalaxySystem system => system.Y >= 0.97,
-        Planet planet => planet.Y >= 0.97,
-        _ => false
-    };
+    public bool IsNearBottomEdge => NearBottom(Item);
+    private static bool NearBottom(GalaxyMapRow item) => item is GalaxyMapMarker { Y: >= 0.97 };
     public string SystemMapToolTip => Item is Planet
         {
             VisualKind: PlanetVisualKind.Planet or PlanetVisualKind.RingedPlanet
@@ -171,23 +175,29 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
     public bool ApplySearch(IReadOnlyList<string> terms)
     {
         ArgumentNullException.ThrowIfNull(terms);
-        var descendantMatches = false;
-        foreach (var child in Children)
+        return ApplySearch(terms, "");
+    }
+
+    private bool ApplySearch(IReadOnlyList<string> terms, string prefix)
+    {
+        if (terms.Count == 0)
         {
-            descendantMatches |= child.ApplySearch(terms);
+            if (_expandedBeforeSearch is not { } expanded) return true;
+            _expandedBeforeSearch = null;
+            IsExpanded = expanded;
+            IsVisible = true;
+            foreach (var child in Children) child.ApplySearch(terms, string.Empty);
+            return true;
         }
 
-        var pathText = string.Join(' ', AncestorsAndSelf().Select(node =>
-            $"{node.DisplayName} {node.ItemType} {node.ModuleTag} {(node.IsGalaxyRoot ? string.Empty : node.Item.RowId)}"));
-        var selfMatches = terms.Count == 0 || terms.All(term =>
-            pathText.Contains(term, StringComparison.OrdinalIgnoreCase));
-        IsVisible = terms.Count == 0 || selfMatches || descendantMatches;
-        if (terms.Count > 0 && IsVisible && Children.Count > 0)
-        {
-            IsExpanded = true;
-        }
-
-        return IsVisible;
+        _expandedBeforeSearch ??= IsExpanded;
+        var path = IsGalaxyRoot ? $"{DisplayName} {ItemType} {ModuleTag}"
+            : $"{prefix} {DisplayName} {(Item as GalaxyMapMarker)?.NameText} {ItemType} {ModuleTag} {Item.RowId}";
+        var match = terms.All(term => path.Contains(term, StringComparison.OrdinalIgnoreCase));
+        foreach (var child in Children) match |= child.ApplySearch(terms, path);
+        IsVisible = match;
+        if (match && Children.Count > 0) IsExpanded = true;
+        return match;
     }
 
     internal void SetSelectedSilently(bool value)
@@ -211,30 +221,50 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
             throw new InvalidOperationException("The galaxy root cannot be retargeted to a CSV row.");
         }
 
-        Item.PropertyChanged -= ItemOnPropertyChanged;
+        var name = DisplayName;
+        var oldCount = InstanceCount;
+        var oldMove = CanMoveToParent;
+        var previous = Item;
+        previous.PropertyChanged -= ItemOnPropertyChanged;
         Item = item;
         InstanceCount = Math.Max(1, instanceCount);
         CanMoveToParent = SupportsParentMove && canMoveToParent;
         Item.PropertyChanged += ItemOnPropertyChanged;
 
-        OnPropertyChanged(nameof(Item));
-        OnPropertyChanged(nameof(Model));
-        OnPropertyChanged(nameof(InstanceCount));
-        OnPropertyChanged(nameof(HasMultipleInstances));
-        OnPropertyChanged(nameof(DisplayName));
-        OnPropertyChanged(nameof(ItemType));
-        OnPropertyChanged(nameof(Icon));
-        OnPropertyChanged(nameof(ToolTipText));
-        OnPropertyChanged(nameof(ModuleColor));
-        OnPropertyChanged(nameof(ModuleTag));
-        OnPropertyChanged(nameof(IsModuleOverride));
-        OnPropertyChanged(nameof(CanMoveToParent));
-        OnPropertyChanged(nameof(SupportsPlanetDesigner));
-        OnPropertyChanged(nameof(IsNearBottomEdge));
-        OnPropertyChanged(nameof(SystemMapToolTip));
-        OnPropertyChanged(nameof(MoveMenuHeader));
-        MoveCommand?.RaiseCanExecuteChanged();
-        OpenPlanetDesignerCommand.RaiseCanExecuteChanged();
+        if (!ReferenceEquals(previous, item))
+        {
+            OnPropertyChanged(nameof(Item));
+            OnPropertyChanged(nameof(Model));
+        }
+        var sourceChanged = previous.Origin?.Module != item.Origin?.Module;
+        if (sourceChanged)
+        {
+            OnPropertyChanged(nameof(ModuleColor));
+            OnPropertyChanged(nameof(ModuleTag));
+            OnPropertyChanged(nameof(ModuleCaption));
+        }
+        if (name != DisplayName) OnPropertyChanged(nameof(DisplayName));
+        if (sourceChanged || name != DisplayName) OnPropertyChanged(nameof(ToolTipText));
+        if (oldCount != InstanceCount)
+        {
+            OnPropertyChanged(nameof(InstanceCount));
+            OnPropertyChanged(nameof(HasMultipleInstances));
+        }
+        if (oldMove != CanMoveToParent)
+        {
+            OnPropertyChanged(nameof(CanMoveToParent));
+            MoveCommand?.RaiseCanExecuteChanged();
+        }
+        if (previous is Planet old && item is Planet current)
+        {
+            if (old.VisualKind != current.VisualKind || sourceChanged) OnPropertyChanged(nameof(SystemMapToolTip));
+            if (PlanetAppearanceCodec.IsAppearanceCapable(old) != PlanetAppearanceCodec.IsAppearanceCapable(current))
+            {
+                OnPropertyChanged(nameof(SupportsPlanetDesigner));
+                OpenPlanetDesignerCommand.RaiseCanExecuteChanged();
+            }
+        }
+        if (NearBottom(previous) != NearBottom(item)) OnPropertyChanged(nameof(IsNearBottomEdge));
     }
 
     public void ExpandAncestors()
@@ -266,8 +296,7 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
 
     private void ItemOnPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(Cluster.DisplayName) or nameof(GalaxySystem.DisplayName) or
-            nameof(Planet.DisplayName) or nameof(GalaxyMapRow.RowId))
+        if (e.PropertyName is nameof(GalaxyMapMarker.DisplayName) or nameof(GalaxyMapRow.RowId))
         {
             OnPropertyChanged(nameof(DisplayName));
             OnPropertyChanged(nameof(ToolTipText));
@@ -277,29 +306,21 @@ public sealed class HierarchyNodeViewModel : ObservableObject, IDisposable
         {
             OnPropertyChanged(nameof(ModuleColor));
             OnPropertyChanged(nameof(ModuleTag));
-            OnPropertyChanged(nameof(IsModuleOverride));
+            OnPropertyChanged(nameof(ModuleCaption));
             OnPropertyChanged(nameof(ToolTipText));
         }
 
-        if (e.PropertyName == nameof(Cluster.Y))
+        if (e.PropertyName == nameof(GalaxyMapMarker.Y))
         {
             OnPropertyChanged(nameof(IsNearBottomEdge));
         }
 
-        if (e.PropertyName == nameof(Planet.VisualKind))
+        if (e.PropertyName is nameof(Planet.VisualKind) or nameof(Planet.SystemLevelType) or nameof(Planet.PlanetLevelType))
         {
             OnPropertyChanged(nameof(SystemMapToolTip));
+            OnPropertyChanged(nameof(SupportsPlanetDesigner));
+            OpenPlanetDesignerCommand.RaiseCanExecuteChanged();
         }
     }
 
-    private IEnumerable<HierarchyNodeViewModel> AncestorsAndSelf()
-    {
-        var path = new Stack<HierarchyNodeViewModel>();
-        for (var node = this; node is not null; node = node.Parent)
-        {
-            path.Push(node);
-        }
-
-        return path;
-    }
 }

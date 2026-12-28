@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using LE1GalaxyMapEditor.Models;
 using LegendaryExplorerCore.Packages;
@@ -9,20 +8,9 @@ namespace LE1GalaxyMapEditor.Services;
 /// <summary>Persists presentation-only settings for the built-in read-only layer.</summary>
 public sealed class BaseGameSettingsStore
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true
-    };
-
     public BaseGameSettingsStore(string? settingsPath = null)
     {
-        SettingsPath = string.IsNullOrWhiteSpace(settingsPath)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "LE1GalaxyMapEditor",
-                "basegame.json")
-            : Path.GetFullPath(settingsPath);
+        SettingsPath = EditorStorage.PathFor("basegame.json", settingsPath);
     }
 
     public string SettingsPath { get; }
@@ -36,7 +24,7 @@ public sealed class BaseGameSettingsStore
                 return MELocalization.INT;
             }
 
-            var settings = JsonSerializer.Deserialize<SettingsDto>(File.ReadAllText(SettingsPath), Options);
+            var settings = JsonSerializer.Deserialize<SettingsDto>(File.ReadAllText(SettingsPath), EditorStorage.Settings);
             return settings is not null && GalaxyMapModule.SupportedTlkLocales.Contains(settings.TlkLocale)
                 ? settings.TlkLocale
                 : MELocalization.INT;
@@ -54,8 +42,7 @@ public sealed class BaseGameSettingsStore
             throw new ArgumentOutOfRangeException(nameof(locale), "The BASEGAME TLK locale is not supported.");
         }
 
-        var json = JsonSerializer.Serialize(new SettingsDto { TlkLocale = locale }, Options) + "\r\n";
-        AtomicFileWriter.Write(SettingsPath, new UTF8Encoding(false).GetBytes(json));
+        EditorStorage.Save(SettingsPath, new SettingsDto { TlkLocale = locale }, EditorStorage.Settings);
     }
 
     private sealed class SettingsDto

@@ -9,7 +9,20 @@ namespace LE1GalaxyMapEditor.Services;
 /// <summary>Creates a galaxy-map PCC containing the selected row-empty partial tables.</summary>
 public sealed class GalaxyMapTemplatePackageService
 {
-    public const string TemplateFileName = "GXM_2DA_Template.pcc";
+    internal static IMEPackage OpenTemplate()
+    {
+        const string name = CsvGalaxyMapLoader.BuiltInResourcePrefix + "GXM_2DA_Template.pcc";
+        using var stream = typeof(GalaxyMapTemplatePackageService).Assembly.GetManifestResourceStream(name)
+            ?? throw new GalaxyMapLoadException("The embedded galaxy-map PCC template is missing.");
+        return MEPackageHandler.OpenMEPackageFromStream(stream);
+    }
+
+    internal static ExportEntry RequireTable(IMEPackage package, string name)
+    {
+        var exports = PccGalaxyMapLoader.TableExports(package, name);
+        return exports.Length == 1 ? exports[0] : throw new GalaxyMapLoadException(
+            $"The PCC template must contain exactly one supported export named '{name}'.");
+    }
 
     public string Create(
         string destinationPath,
@@ -33,55 +46,39 @@ public sealed class GalaxyMapTemplatePackageService
                 $"The destination directory does not exist: {destinationDirectory}");
         }
 
-        var templatePath = ApplicationResourcePaths.GetDataFilePath(TemplateFileName);
-        if (!File.Exists(templatePath))
-        {
-            throw new FileNotFoundException("The galaxy-map PCC template is missing.", templatePath);
-        }
-
         var temporaryPath = Path.Combine(
             destinationDirectory,
             $".{Path.GetFileNameWithoutExtension(destination)}.{Guid.NewGuid():N}.tmp.pcc");
         try
         {
-            using (var package = MEPackageHandler.OpenLE1Package(templatePath, forceLoadFromDisk: true))
+            using (var package = OpenTemplate())
             {
                 var excludedExports = new List<ExportEntry>();
                 foreach (var pair in PccGalaxyMapLoader.SupportedExports)
                 {
-                    var matches = package.Exports.Where(export =>
-                        !export.IsDefaultObject &&
-                        string.Equals(export.ClassName, "Bio2DANumberedRows", StringComparison.Ordinal) &&
-                        string.Equals(export.ObjectName.Name, pair.Value, StringComparison.OrdinalIgnoreCase))
-                        .ToArray();
-                    if (matches.Length != 1)
-                    {
-                        throw new GalaxyMapLoadException(
-                            $"The PCC template must contain exactly one supported export named '{pair.Value}'.");
-                    }
-
+                    var export = RequireTable(package, pair.Value);
                     if (!included.Contains(pair.Key))
                     {
-                        excludedExports.Add(matches[0]);
+                        excludedExports.Add(export);
                         continue;
                     }
 
-                    var schemaTable = new Bio2DA(matches[0]);
+                    var schemaTable = new Bio2DA(export);
                     var blankTable = new Bio2DA
                     {
-                        Export = matches[0],
+                        Export = export,
                         IsIndexed = schemaTable.IsIndexed
                     };
                     foreach (var column in schemaTable.ColumnNames)
                     {
                         blankTable.AddColumn(column);
                     }
-                    blankTable.Write2DAToExport(matches[0]);
+                    blankTable.Write2DAToExport(export);
                 }
 
                 EntryPruner.TrashEntries(package, excludedExports);
 
-                package.Save(temporaryPath);
+                PccSaveGuard.SaveTemporary(package, temporaryPath);
             }
 
             ValidateBlankPackage(temporaryPath, included);
@@ -104,11 +101,7 @@ public sealed class GalaxyMapTemplatePackageService
         using var package = MEPackageHandler.OpenLE1Package(packagePath, forceLoadFromDisk: true);
         foreach (var pair in PccGalaxyMapLoader.SupportedExports)
         {
-            var matches = package.Exports.Where(export =>
-                !export.IsDefaultObject &&
-                string.Equals(export.ClassName, "Bio2DANumberedRows", StringComparison.Ordinal) &&
-                string.Equals(export.ObjectName.Name, pair.Value, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
+            var matches = PccGalaxyMapLoader.TableExports(package, pair.Value);
             var isValid = includedTables.Contains(pair.Key)
                 ? matches.Length == 1 && new Bio2DA(matches[0]).RowCount == 0
                 : matches.Length == 0;

@@ -1,9 +1,6 @@
-using System.Globalization;
-using System.Windows.Data;
-
 namespace LE1GalaxyMapEditor.Converters;
 
-public sealed class ObjectScaleConverter : IValueConverter, IMultiValueConverter
+public static class ObjectScaleConverter
 {
     public const double MinimumSourceScale = 0.5d;
     public const double MaximumSourceScale = 8d;
@@ -37,18 +34,4 @@ public sealed class ObjectScaleConverter : IValueConverter, IMultiValueConverter
             : 1d;
         return Calculate(sourceScale) * viewportFactor;
     }
-
-    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-        => value is double scale ? Calculate(scale) : 1d;
-
-    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
-        => values is [double scale, double viewportExtent, ..]
-            ? Calculate(scale, viewportExtent)
-            : 1d;
-
-    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
-        => throw new NotSupportedException();
-
-    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
-        => throw new NotSupportedException();
 }

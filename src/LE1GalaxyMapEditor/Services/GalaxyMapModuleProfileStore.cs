@@ -2,7 +2,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using LE1GalaxyMapEditor.Models;
 using LegendaryExplorerCore.Packages;
 
@@ -12,21 +11,9 @@ public sealed class GalaxyMapModuleProfileStore
 {
     public const int CurrentSchemaVersion = 1;
 
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() }
-    };
-
     public GalaxyMapModuleProfileStore(string? profilesDirectory = null)
     {
-        ProfilesDirectory = string.IsNullOrWhiteSpace(profilesDirectory)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "LE1GalaxyMapEditor",
-                "modules")
-            : Path.GetFullPath(profilesDirectory);
+        ProfilesDirectory = EditorStorage.PathFor("modules", profilesDirectory);
     }
 
     public string ProfilesDirectory { get; }
@@ -58,7 +45,7 @@ public sealed class GalaxyMapModuleProfileStore
         try
         {
             using var stream = File.OpenRead(path);
-            var dto = JsonSerializer.Deserialize<ProfileDto>(stream, Options)
+            var dto = JsonSerializer.Deserialize<ProfileDto>(stream, EditorStorage.Modules)
                 ?? throw new GalaxyMapLoadException($"Module profile '{profileId}' is empty.");
             if (dto.SchemaVersion != CurrentSchemaVersion)
             {
@@ -102,12 +89,7 @@ public sealed class GalaxyMapModuleProfileStore
                 dto.ModuleColor,
                 dto.TlkLocale,
                 (dto.ResourcePackages ?? []).Select(NormalizeRelativePath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                new ModuleIdReservations(
-                    ToRange(dto.Reservations?.Cluster),
-                    ToRange(dto.Reservations?.System),
-                    ToRange(dto.Reservations?.Planet),
-                    ToRange(dto.Reservations?.Map),
-                    ToRange(dto.Reservations?.Relay)),
+                dto.Reservations?.ToModel() ?? ModuleIdReservations.Empty,
                 string.IsNullOrWhiteSpace(dto.DisplayName) ? null : dto.DisplayName.Trim());
         }
         catch (GalaxyMapLoadException)
@@ -158,17 +140,9 @@ public sealed class GalaxyMapModuleProfileStore
             ModuleColor = profile.ModuleColor,
             TlkLocale = profile.TlkLocale,
             ResourcePackages = profile.ResourcePackages.Select(NormalizeRelativePath).ToList(),
-            Reservations = new ReservationDto
-            {
-                Cluster = FromRange(profile.Reservations.Cluster),
-                System = FromRange(profile.Reservations.System),
-                Planet = FromRange(profile.Reservations.Planet),
-                Map = FromRange(profile.Reservations.Map),
-                Relay = FromRange(profile.Reservations.Relay)
-            }
+            Reservations = ReservationDto.From(profile.Reservations)
         };
-        var json = JsonSerializer.Serialize(dto, Options) + "\r\n";
-        AtomicFileWriter.Write(ProfilePath(expectedId), new UTF8Encoding(false).GetBytes(json));
+        EditorStorage.Save(ProfilePath(expectedId), dto, EditorStorage.Modules);
     }
 
     public void Delete(string profileId)
@@ -198,12 +172,6 @@ public sealed class GalaxyMapModuleProfileStore
         return normalized;
     }
 
-    private static RowIdRange? ToRange(RangeDto? range)
-        => range is null ? null : new RowIdRange(range.Start, range.End);
-
-    private static RangeDto? FromRange(RowIdRange? range)
-        => range is null ? null : new RangeDto { Start = range.Value.Start, End = range.Value.End };
-
     private sealed class ProfileDto
     {
         public int SchemaVersion { get; set; }
@@ -215,20 +183,5 @@ public sealed class GalaxyMapModuleProfileStore
         public MELocalization TlkLocale { get; set; } = MELocalization.INT;
         public List<string>? ResourcePackages { get; set; }
         public ReservationDto? Reservations { get; set; }
-    }
-
-    private sealed class ReservationDto
-    {
-        public RangeDto? Cluster { get; set; }
-        public RangeDto? System { get; set; }
-        public RangeDto? Planet { get; set; }
-        public RangeDto? Map { get; set; }
-        public RangeDto? Relay { get; set; }
-    }
-
-    private sealed class RangeDto
-    {
-        public int Start { get; set; }
-        public int End { get; set; }
     }
 }

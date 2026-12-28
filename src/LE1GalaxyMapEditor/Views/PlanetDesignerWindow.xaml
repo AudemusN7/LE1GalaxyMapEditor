@@ -1,409 +1,571 @@
 <Window x:Class="LE1GalaxyMapEditor.Views.PlanetDesignerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="clr-namespace:LE1GalaxyMapEditor.Services"
-        xmlns:primitives="clr-namespace:System.Windows.Controls.Primitives;assembly=PresentationFramework"
-        Title="{Binding Title}"
-        Width="1760" Height="940" MinWidth="1260" MinHeight="720"
-        WindowStartupLocation="CenterOwner"
-        Background="#0A1018"
-        Foreground="{StaticResource TextBrush}"
-        PreviewKeyDown="Window_OnPreviewKeyDown"
-        Closing="Window_OnClosing">
+        xmlns:views="clr-namespace:LE1GalaxyMapEditor.Views"
+        Title="{Binding Title}" Width="1700" Height="954" MinWidth="1110" MinHeight="620"
+        WindowStartupLocation="CenterOwner" FontFamily="{StaticResource BodyFont}" FontSize="13" UseLayoutRounding="True"
+        Background="{StaticResource AppBackgroundBrush}" Foreground="{StaticResource TextBrush}"
+        PreviewKeyDown="Window_OnPreviewKeyDown" Closing="Window_OnClosing">
     <Window.Resources>
-        <Style x:Key="PreviewToggleStyle" TargetType="CheckBox">
-            <Setter Property="MinHeight" Value="25"/>
+        <Style TargetType="Slider">
+            <Setter Property="MinHeight" Value="22"/>
+            <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Slider">
+                        <Grid Background="Transparent" Cursor="Hand">
+                            <Border Height="4" Background="{StaticResource BorderBrush}" CornerRadius="2"/>
+                            <Track x:Name="PART_Track">
+                                <Track.DecreaseRepeatButton>
+                                    <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Grid Background="Transparent">
+                                                    <Border Height="4" Background="{StaticResource AccentBrush}" CornerRadius="2,0,0,2"/>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.DecreaseRepeatButton>
+                                <Track.Thumb>
+                                    <Thumb Width="12" Background="{StaticResource SecondaryBrush}">
+                                        <Thumb.Template>
+                                            <ControlTemplate TargetType="Thumb">
+                                                <Grid Background="Transparent">
+                                                    <Ellipse Width="12" Height="12" Fill="{TemplateBinding Background}"/>
+                                                </Grid>
+                                            </ControlTemplate>
+                                        </Thumb.Template>
+                                    </Thumb>
+                                </Track.Thumb>
+                                <Track.IncreaseRepeatButton>
+                                    <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
+                                        <RepeatButton.Template>
+                                            <ControlTemplate TargetType="RepeatButton">
+                                                <Border Background="Transparent"/>
+                                            </ControlTemplate>
+                                        </RepeatButton.Template>
+                                    </RepeatButton>
+                                </Track.IncreaseRepeatButton>
+                            </Track>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="PART_Track" Property="Opacity" Value="0.8"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="FontFamily" Value="{StaticResource HeaderFont}"/>
+            <Setter Property="FontWeight" Value="Normal"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Margin" Value="0,0,14,4"/>
+        </Style>
+        <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="IsHitTestVisible" Value="False"/>
+            <Setter Property="Margin" Value="9,0"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
         </Style>
         <Style x:Key="PresetTreeItemStyle" TargetType="TreeViewItem">
             <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=OneWay}"/>
-            <Setter Property="Padding" Value="2"/>
+            <Setter Property="Padding" Value="2,3"/>
+            <Setter Property="Foreground" Value="{StaticResource SecondaryBrush}"/>
         </Style>
         <HierarchicalDataTemplate DataType="{x:Type models:PlanetPresetModuleGroup}" ItemsSource="{Binding Clusters}">
-            <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#x25C6;"
-                           Foreground="{Binding ModuleColor, Converter={StaticResource ModuleColorBrushConverter}}"
-                           Width="21" TextAlignment="Center" Margin="0,0,4,0"/>
-                <TextBlock Text="{Binding Tag}" FontWeight="SemiBold"/>
-                <TextBlock Text="  " />
-                <TextBlock Text="{Binding Name}" Foreground="{StaticResource MutedTextBrush}"/>
+            <StackPanel Orientation="Horizontal" ToolTip="{Binding Name}">
+                <Border Background="{Binding ModuleColor, Converter={StaticResource ModuleColorBrushConverter}}"
+                        Width="8" Height="8" CornerRadius="2" Margin="5,0,8,0"/>
+                <TextBlock Text="{Binding Tag}" FontSize="12"/>
             </StackPanel>
         </HierarchicalDataTemplate>
         <HierarchicalDataTemplate DataType="{x:Type models:PlanetPresetClusterGroup}" ItemsSource="{Binding Systems}">
             <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#x2726;"
-                           Foreground="{Binding ModuleColor, Converter={StaticResource ModuleColorBrushConverter}}"
-                           Width="21" TextAlignment="Center" Margin="0,0,4,0"/>
-                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                <TextBlock Text="&#x2726;" Foreground="{StaticResource AccentBrush}" Width="20" TextAlignment="Center"/>
+                <TextBlock Text="{Binding Name}"/>
             </StackPanel>
         </HierarchicalDataTemplate>
         <HierarchicalDataTemplate DataType="{x:Type models:PlanetPresetSystemGroup}" ItemsSource="{Binding Planets}">
             <StackPanel Orientation="Horizontal">
-                <TextBlock Text="&#x2299;"
-                           Foreground="{Binding ModuleColor, Converter={StaticResource ModuleColorBrushConverter}}"
-                           Width="21" TextAlignment="Center" Margin="0,0,4,0"/>
-                <TextBlock Text="{Binding Name}" Foreground="#C6D5DF"/>
+                <TextBlock Text="&#x2299;" Foreground="{StaticResource MutedTextBrush}" Width="20" TextAlignment="Center"/>
+                <TextBlock Text="{Binding Name}" Foreground="{StaticResource SecondaryBrush}"/>
             </StackPanel>
         </HierarchicalDataTemplate>
+        <views:IsDesignerTarget x:Key="IsDesignerTarget"/>
         <DataTemplate DataType="{x:Type models:PlanetAppearancePreset}">
-            <StackPanel Orientation="Horizontal" ToolTip="{Binding Shader}">
+            <StackPanel x:Name="PlanetRow" Orientation="Horizontal" ToolTip="{Binding Shader}" Background="Transparent" Cursor="Hand">
                 <StackPanel.ContextMenu>
                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                        <MenuItem Header="Copy Appearance" Click="CopyAppearance_OnClick"/>
-                        <MenuItem Header="Paste Appearance" Click="PasteAppearance_OnClick"/>
+                        <MenuItem Header="Copy appearance" Click="CopyAppearance_OnClick"/>
+                        <MenuItem Header="Paste into current draft" Click="PasteAppearance_OnClick"/>
                     </ContextMenu>
                 </StackPanel.ContextMenu>
                 <TextBlock Text="{Binding VisualKind, Converter={StaticResource PlanetGlyphConverter}}"
                            Foreground="{Binding ModuleColor, Converter={StaticResource ModuleColorBrushConverter}}"
-                           FontFamily="Segoe UI Symbol" Width="21" TextAlignment="Center"
-                           VerticalAlignment="Center" Margin="0,0,4,0"/>
+                           FontFamily="Segoe UI Symbol" Width="20" TextAlignment="Center" VerticalAlignment="Center"/>
                 <StackPanel>
-                    <TextBlock Text="{Binding PlanetName}"/>
-                    <TextBlock Text="{Binding Shader}" Foreground="{StaticResource MutedTextBrush}" FontSize="10"/>
+                    <TextBlock x:Name="PlanetLabel" Text="{Binding PlanetName}"/>
+                    <TextBlock Text="{Binding Shader}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" FontFamily="Segoe UI"/>
                 </StackPanel>
             </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Value="True">
+                    <DataTrigger.Binding>
+                        <MultiBinding Converter="{StaticResource IsDesignerTarget}">
+                            <Binding/>
+                            <Binding Path="DataContext.PlanetKey" RelativeSource="{RelativeSource AncestorType=Window}"/>
+                            <Binding Path="DataContext.ModuleTag" RelativeSource="{RelativeSource AncestorType=Window}"/>
+                        </MultiBinding>
+                    </DataTrigger.Binding>
+                    <Setter TargetName="PlanetLabel" Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                    <Setter TargetName="PlanetLabel" Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+
+        <Style x:Key="Number" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="FontFamily" Value="Segoe UI"/>
+            <Setter Property="HorizontalContentAlignment" Value="Right"/>
+            <Setter Property="Padding" Value="5,3"/>
+            <Setter Property="MinHeight" Value="26"/>
+            <Setter Property="ToolTip" Value="{Binding Column}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasError}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}"/>
+                    <Setter Property="ToolTip" Value="{Binding ValidationError}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <DataTemplate x:Key="ScalarEditor">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/></Grid.ColumnDefinitions>
+                <Slider Minimum="{Binding DataContext.Minimum, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                        Maximum="{Binding DataContext.Maximum, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                        TickFrequency="{Binding DataContext.Step, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                        SmallChange="{Binding DataContext.Step, RelativeSource={RelativeSource AncestorType=ContentControl}}"
+                        Thumb.DragStarted="PropertySlider_OnDragStarted" Thumb.DragCompleted="PropertySlider_OnDragCompleted"
+                        IsSnapToTickEnabled="True" Value="{Binding NumericValue, UpdateSourceTrigger=PropertyChanged}"
+                        Margin="0,0,9,0" VerticalAlignment="Center"/>
+                <TextBox Grid.Column="1" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Number}"/>
+            </Grid>
+        </DataTemplate>
+        <DataTemplate x:Key="Shader">
+            <TextBox Text="{Binding Primary.Value, UpdateSourceTrigger=PropertyChanged}" Padding="6,4"/>
+        </DataTemplate>
+        <DataTemplate x:Key="Texture">
+            <ComboBox ItemsSource="{Binding TextureOptions}" IsTextSearchEnabled="True" ToolTip="{Binding Primary.RawValue}" FontFamily="Segoe UI"
+                      SelectedItem="{Binding Primary.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxDropDownHeight="420"/>
+        </DataTemplate>
+        <DataTemplate x:Key="Scalar">
+            <ContentPresenter Content="{Binding Primary}" ContentTemplate="{StaticResource ScalarEditor}"/>
+        </DataTemplate>
+        <DataTemplate x:Key="ColorVector">
+            <Button ToolTip="Edit HDR colour and intensity" Click="HdrColor_OnClick" Padding="4,3"
+                    HorizontalContentAlignment="Stretch" Background="{StaticResource InputBrush}">
+                <DockPanel>
+                    <Border Width="35" Height="19" CornerRadius="3" Background="{Binding ColorBrush}" Margin="0,0,9,0"/>
+                    <TextBlock Text="{Binding ColorSummary}" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Button>
+        </DataTemplate>
+        <DataTemplate x:Key="PackedColor">
+            <DockPanel>
+                <Button Width="43" Margin="0,0,6,0" Padding="3" Click="PackedColor_OnClick" ToolTip="Edit packed ARGB">
+                    <Border Width="35" Height="19" CornerRadius="3" Background="{Binding ColorBrush}"/>
+                </Button>
+                <TextBox DataContext="{Binding Primary}" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}"
+                         Style="{StaticResource Number}" HorizontalContentAlignment="Left" Padding="6,3"/>
+            </DockPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="MixerVector">
+            <StackPanel>
+                <TextBlock Text="{Binding DisplayName}" Foreground="{StaticResource SecondaryBrush}" Margin="0,6,0,3"/>
+                <ItemsControl ItemsSource="{Binding VisibleComponents}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Margin="0,2">
+                                <TextBlock Text="{Binding Label}" Width="134" Margin="0,0,6,0" VerticalAlignment="Center"
+                                           Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis"/>
+                                <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource ScalarEditor}"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Realise one editor per parameter. Hidden controls must never bind to
+             fields of a different type or coerce their source values. -->
+        <DataTemplate x:Key="MaterialField">
+            <DockPanel Margin="0,3" ToolTip="{Binding Help}">
+                <Grid DockPanel.Dock="Right" Width="27" VerticalAlignment="Top">
+                    <Button Content="&#xE72C;" Style="{StaticResource IconButtonStyle}" Width="25" Height="27" Margin="2,0,0,0"
+                            Visibility="{Binding IsChanged, Converter={StaticResource BooleanToVisibilityConverter}}"
+                            FontSize="13" Foreground="{StaticResource WarningBrush}" Click="ResetField_OnClick" ToolTip="Revert this parameter"/>
+                </Grid>
+                <TextBlock Text="{Binding DisplayName}" Width="134" Margin="0,0,6,0" VerticalAlignment="Center"
+                           Visibility="{Binding IsMixer, Converter={StaticResource InverseBooleanToVisibilityConverter}}"
+                           TextTrimming="CharacterEllipsis" Foreground="{StaticResource SecondaryBrush}"/>
+                <ContentControl Content="{Binding}" HorizontalContentAlignment="Stretch">
+                    <ContentControl.Style>
+                        <Style TargetType="ContentControl">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsShader}" Value="True"><Setter Property="ContentTemplate" Value="{StaticResource Shader}"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsTexture}" Value="True"><Setter Property="ContentTemplate" Value="{StaticResource Texture}"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsScalar}" Value="True"><Setter Property="ContentTemplate" Value="{StaticResource Scalar}"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsMixer}" Value="True"><Setter Property="ContentTemplate" Value="{StaticResource MixerVector}"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsColorVector}" Value="True"><Setter Property="ContentTemplate" Value="{StaticResource ColorVector}"/></DataTrigger>
+                                <DataTrigger Binding="{Binding IsPackedColor}" Value="True"><Setter Property="ContentTemplate" Value="{StaticResource PackedColor}"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ContentControl.Style>
+                </ContentControl>
+            </DockPanel>
+        </DataTemplate>
+        <Style x:Key="GroupSwitch" TargetType="ToggleButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bg" Background="{StaticResource PanelRaisedBrush}" CornerRadius="4" Padding="10,7">
+                            <DockPanel>
+                                <Path x:Name="Arrow" Data="M0,0 L4,4 L8,0" Stroke="{StaticResource AccentBrush}" StrokeThickness="1.5"
+                                      VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="False"><Setter TargetName="Arrow" Property="Data" Value="M2,0 L6,4 L2,8"/></Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bg" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Bg" Property="Background" Value="{StaticResource AccentDimBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="CheckBox" x:Key="RandomisationLock">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Width" Value="27"/>
+            <Setter Property="ToolTip" Value="Lock this group against randomisation"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Body" Background="Transparent" CornerRadius="4">
+                            <TextBlock x:Name="Icon" FontFamily="{StaticResource SymbolFont}" Text="&#xE785;"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Foreground="{StaticResource MutedTextBrush}" FontSize="13"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Icon" Property="Text" Value="&#xE72E;"/>
+                                <Setter TargetName="Icon" Property="Foreground" Value="{StaticResource WarningBrush}"/>
+                                <Setter Property="ToolTip" Value="Unlock this group for randomisation"/>
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Body" Property="Background" Value="{StaticResource HoverBrush}"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <DataTemplate x:Key="MaterialGroup">
+            <StackPanel Margin="0,0,0,8">
+                <Border Background="{StaticResource PanelRaisedBrush}" CornerRadius="4">
+                    <DockPanel>
+                        <StackPanel x:Name="RandomControls" DockPanel.Dock="Right" DataContext="{Binding Randomisation}"
+                                    Orientation="Horizontal" Margin="0,0,4,0">
+                            <Button Content="&#xE8B1;" Style="{StaticResource IconButtonStyle}" Width="27" Height="28"
+                                    FontSize="14" Foreground="{StaticResource AccentBrush}" Command="{Binding RandomiseCommand}"
+                                    ToolTip="Randomise this entire group" AutomationProperties.Name="{Binding Name, StringFormat=Randomise {0}}"/>
+                            <CheckBox Style="{StaticResource RandomisationLock}" IsChecked="{Binding IsLocked}"
+                                      AutomationProperties.Name="{Binding Name, StringFormat=Lock {0} against randomisation}"/>
+                        </StackPanel>
+                        <ToggleButton x:Name="GroupHeader" IsChecked="{Binding IsExpanded, Mode=TwoWay}"
+                                      ToolTip="{Binding Description}" Style="{StaticResource GroupSwitch}">
+                            <TextBlock Text="{Binding Name}" FontFamily="{StaticResource HeaderFont}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis"/>
+                        </ToggleButton>
+                    </DockPanel>
+                </Border>
+                <StackPanel Visibility="{Binding IsChecked, ElementName=GroupHeader, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <ItemsControl ItemsSource="{Binding Fields}" ItemTemplate="{StaticResource MaterialField}" Margin="6,5,0,5"/>
+                    <UniformGrid Columns="2" Margin="5,0,4,6" Visibility="{Binding ShowLinkTextureButton, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <Button Content="Link texture…" Click="LinkModuleTexture_OnClick" Margin="0,0,4,0"/>
+                        <Button Content="Manage textures…" Click="ManageModuleTextures_OnClick" Margin="4,0,0,0"/>
+                    </UniformGrid>
+                </StackPanel>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Randomisation}" Value="{x:Null}">
+                    <Setter TargetName="RandomControls" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
     </Window.Resources>
 
     <Grid>
         <Grid.RowDefinitions>
-            <RowDefinition Height="58"/>
+            <RowDefinition Height="64"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="54"/>
+            <RowDefinition Height="52"/>
         </Grid.RowDefinitions>
-
-        <Border Grid.Row="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="18,0">
-            <Grid>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="PLANET DESIGNER" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Bold"/>
-                    <TextBlock Text="{Binding Title}" FontSize="16" FontWeight="SemiBold" Margin="0,3,0,0"/>
+        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="17,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource IconButtonStyle}" Content="&#xE7A7;" Command="{Binding UndoCommand}" ToolTip="Undo (Ctrl+Z)"/>
+                    <Button Style="{StaticResource IconButtonStyle}" Content="&#xE7A6;" Command="{Binding RedoCommand}" ToolTip="Redo (Ctrl+Y)"/>
+                    <Rectangle Width="1" Height="23" Margin="7,0" Fill="{StaticResource BorderBrush}"/>
+                    <Button Content="Copy" Style="{StaticResource QuietButtonStyle}" Padding="7,5" Click="CopyDraft_OnClick" ToolTip="Copy this draft without the shader name"/>
+                    <Button Content="Paste" Style="{StaticResource QuietButtonStyle}" Click="PasteAppearance_OnClick"
+                            IsEnabled="{Binding CanPasteAppearance}" ToolTip="Paste the copied appearance into this draft"/>
+                    <Rectangle Width="1" Height="23" Margin="7,0,10,0" Fill="{StaticResource BorderBrush}"/>
+                    <TextBlock Text="Strength" Foreground="{StaticResource SecondaryBrush}" VerticalAlignment="Center" FontSize="12"/>
+                    <Slider Width="94" Margin="9,0,0,0" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True"
+                            SmallChange="5" LargeChange="10" Value="{Binding RandomisationStrength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            ToolTip="How far to move the draft towards a new variation" AutomationProperties.Name="Randomisation strength"/>
+                    <TextBlock Text="{Binding RandomisationStrength, StringFormat={}{0}%}" TextAlignment="Right" Width="38"
+                               Foreground="{StaticResource SecondaryBrush}" VerticalAlignment="Center" FontSize="12"/>
+                    <CheckBox Content="Keep textures" IsChecked="{Binding PreserveTextures}" Margin="15,0,12,0" VerticalAlignment="Center"
+                              ToolTip="Preserve every texture reference during randomisation"/>
+                    <Button Content="Randomise" Command="{Binding RandomiseCommand}" ToolTip="Randomise all unlocked material groups"/>
+                    <Button Content="Apply appearance" Margin="8,0,0,0" Padding="12,7" FontWeight="Normal" Style="{StaticResource PrimaryButtonStyle}"
+                            Command="{Binding ApplyCommand}" ToolTip="Stage this draft as one undoable workspace change (Ctrl+S)"/>
                 </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Content="Undo" Command="{Binding UndoCommand}" Padding="12,6" Margin="0,0,6,0" ToolTip="Undo the last Designer property or staged editor change (Ctrl+Z)"/>
-                    <Button Content="Redo" Command="{Binding RedoCommand}" Padding="12,6" ToolTip="Redo the Designer property or staged editor change (Ctrl+Y)"/>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <DockPanel HorizontalAlignment="Left" Margin="0,0,0,3">
+                        <TextBlock FontFamily="{StaticResource HeaderFont}" Text="Planet Designer" FontSize="11" Foreground="{StaticResource AccentBrush}"/>
+                        <controls:SmallCaption Text="{Binding PlanetKey.RowId, StringFormat=Row {0}}" FontSize="11.5" Margin="11,0" Foreground="{StaticResource MutedTextBrush}"/>
+                        <controls:SmallCaption Text="{Binding ModuleTag}" ToolTip="{Binding ModuleTag}" FontSize="11.5" Foreground="{StaticResource MutedTextBrush}"
+                                  />
+                    </DockPanel>
+                    <TextBlock FontFamily="{StaticResource HeaderFont}" Text="{Binding PlanetName}" ToolTip="{Binding PlanetName}" TextTrimming="CharacterEllipsis" FontSize="19" FontWeight="Normal"/>
                 </StackPanel>
-            </Grid>
+            </DockPanel>
         </Border>
-
-        <Border Grid.Row="1"
-                Background="#36171D"
-                BorderBrush="#7A2E3A"
-                BorderThickness="0,0,0,1"
-                Padding="18,9"
-                Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="!" Foreground="{StaticResource DangerBrush}" FontWeight="Bold" Margin="0,0,9,0" VerticalAlignment="Top"/>
-                <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                <Button Grid.Column="2"
-                        Content="&#x00D7;"
-                        Command="{Binding DismissErrorCommand}"
-                        Style="{StaticResource ChromeButtonStyle}"
-                        Width="26"
-                        Height="24"
-                        Padding="0"
-                        VerticalAlignment="Top"
-                        ToolTip="Dismiss this error message"/>
-            </Grid>
+        <Border Grid.Row="1" Background="#3D2029" Padding="15,8" Visibility="{Binding HasError, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="&#xE711;" Command="{Binding DismissErrorCommand}"
+                        Style="{StaticResource IconButtonStyle}" Height="24" ToolTip="Dismiss message"/>
+                <TextBlock Text="{Binding ErrorMessage}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0"/>
+            </DockPanel>
         </Border>
-
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300" MinWidth="250"/>
+                <ColumnDefinition Width="255" MinWidth="204"/>
                 <ColumnDefinition Width="5"/>
-                <ColumnDefinition Width="*" MinWidth="520"/>
+                <ColumnDefinition Width="*" MinWidth="414"/>
                 <ColumnDefinition Width="5"/>
-                <ColumnDefinition Width="440" MinWidth="390"/>
+                <ColumnDefinition Width="408" MinWidth="360"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0">
-                <Grid Margin="12">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="170"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
-                    <TextBlock Text="PLANETS" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" Margin="0,0,0,7"/>
-                    <TextBox Grid.Row="1" Text="{Binding PresetSearch, UpdateSourceTrigger=PropertyChanged}" Padding="8,6" Margin="0,0,0,8" ToolTip="Search module, cluster, system, planet, row or Shader"/>
-                    <TreeView x:Name="PresetTree" Grid.Row="2" ItemsSource="{Binding PresetModules}" ItemContainerStyle="{StaticResource PresetTreeItemStyle}"
-                              Background="#0C151E" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" Padding="5"
-                              PreviewMouseLeftButtonDown="PresetTree_OnPreviewMouseLeftButtonDown"
-                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                              VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True"
-                              ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                              SelectedItemChanged="PresetTree_OnSelectedItemChanged">
-                        <TreeView.Resources>
-                            <Style TargetType="{x:Type ScrollViewer}">
-                                <Setter Property="Background" Value="#0B131B"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="{x:Type ScrollViewer}">
-                                            <Grid Background="{TemplateBinding Background}">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="*"/>
-                                                    <RowDefinition Height="Auto"/>
-                                                </Grid.RowDefinitions>
-                                                <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
-                                                                        Content="{TemplateBinding Content}"
-                                                                        ContentTemplate="{TemplateBinding ContentTemplate}"
-                                                                        CanContentScroll="{TemplateBinding CanContentScroll}"
-                                                                        Margin="{TemplateBinding Padding}"
-                                                                        SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
-                                                <ScrollBar x:Name="PART_VerticalScrollBar"
-                                                           Grid.Column="1"
-                                                           Orientation="Vertical"
-                                                           Minimum="0"
-                                                           Maximum="{TemplateBinding ScrollableHeight}"
-                                                           ViewportSize="{TemplateBinding ViewportHeight}"
-                                                           Value="{TemplateBinding VerticalOffset}"
-                                                           Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}"/>
-                                                <ScrollBar x:Name="PART_HorizontalScrollBar"
-                                                           Grid.Row="1"
-                                                           Orientation="Horizontal"
-                                                           Minimum="0"
-                                                           Maximum="{TemplateBinding ScrollableWidth}"
-                                                           ViewportSize="{TemplateBinding ViewportWidth}"
-                                                           Value="{TemplateBinding HorizontalOffset}"
-                                                           Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}"/>
-                                                <Border x:Name="ScrollBarCorner"
-                                                        Grid.Row="1"
-                                                        Grid.Column="1"
-                                                        Background="#0B131B"/>
-                                            </Grid>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </TreeView.Resources>
-                    </TreeView>
-
-                    <Grid Grid.Row="3" Margin="0,14,0,7">
-                        <TextBlock Text="PERSONAL TEMPLATES" FontWeight="Bold" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
-                        <Button Content="Save current..." HorizontalAlignment="Right" VerticalAlignment="Center"
-                                MinHeight="30" Padding="10,6" Click="SaveTemplate_OnClick"/>
-                    </Grid>
-                    <ListBox x:Name="TemplateList" Grid.Row="4" ItemsSource="{Binding PersonalTemplates}" MouseDoubleClick="TemplateList_OnMouseDoubleClick">
-                        <ListBox.ItemTemplate>
-                            <DataTemplate>
-                                <StackPanel ToolTip="{Binding Description}">
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                                    <TextBlock Text="{Binding Description}" Foreground="{StaticResource MutedTextBrush}" FontSize="10" TextTrimming="CharacterEllipsis"/>
-                                </StackPanel>
-                            </DataTemplate>
-                        </ListBox.ItemTemplate>
-                    </ListBox>
-                    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,7,0,0">
-                        <Button Content="Use" Command="{Binding UseTemplateCommand}" CommandParameter="{Binding SelectedItem, ElementName=TemplateList}" Padding="10,4" Margin="0,0,5,0"/>
-                        <Button Content="Delete" Command="{Binding DeleteTemplateCommand}" CommandParameter="{Binding SelectedItem, ElementName=TemplateList}" Padding="10,4"/>
-                    </StackPanel>
-                </Grid>
-            </Border>
-
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource AppBackgroundBrush}"/>
-
-            <Grid Grid.Column="2" Background="#05080D">
+            <Grid Background="{StaticResource PanelBrush}">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="44"/>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="*" MinHeight="88"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition MinHeight="64">
+                        <RowDefinition.Style>
+                            <Style TargetType="RowDefinition">
+                                <Setter Property="Height" Value="0.45*"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PersonalTemplates.Count}" Value="0">
+                                        <Setter Property="Height" Value="64"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </RowDefinition.Style>
+                    </RowDefinition>
+                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Border Background="#AA0A1018" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,8">
-                    <WrapPanel VerticalAlignment="Center">
-                        <CheckBox Content="Lighting" IsChecked="{Binding ShowLighting}" Style="{StaticResource PreviewToggleStyle}"/>
-                        <CheckBox Content="Post Processing" IsChecked="{Binding ShowPostProcessing}" Style="{StaticResource PreviewToggleStyle}"/>
-                        <CheckBox Content="Corona" IsChecked="{Binding ShowCorona}" Style="{StaticResource PreviewToggleStyle}"/>
-                        <CheckBox Content="Stars" IsChecked="{Binding ShowStars}" Style="{StaticResource PreviewToggleStyle}"/>
-                        <CheckBox Content="60fps Mode" IsChecked="{Binding PerformanceMode}" Style="{StaticResource PreviewToggleStyle}" Margin="0,0,16,4"/>
-                        <TextBlock Text="Cloud speed" VerticalAlignment="Center" Margin="0,0,6,4"/>
-                        <Slider Minimum="0" Maximum="20" Value="{Binding CloudSpeed}" Width="110" VerticalAlignment="Center" Margin="0,0,10,4"/>
-                        <Button Content="Reset clouds" Padding="9,3" Margin="0,0,12,4" Click="ResetClouds_OnClick"/>
-                        <TextBlock Text="{Binding PreviewDetail}" Foreground="{StaticResource MutedTextBrush}" FontSize="10" VerticalAlignment="Center" Margin="0,2,0,4"/>
-                    </WrapPanel>
+                <TextBlock Text="Planets" Style="{StaticResource Heading}" Margin="14,0"/>
+                <Grid Grid.Row="1" Margin="12,0,12,10">
+                    <TextBox x:Name="PresetSearch" Text="{Binding PresetSearch, UpdateSourceTrigger=PropertyChanged, Delay=120}"
+                             ToolTip="Find by name, system, cluster, row ID, module or shader" AutomationProperties.Name="Search planets"/>
+                    <TextBlock Text="Find a planet or shader…">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=PresetSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+                <TreeView x:Name="PresetTree" Grid.Row="2" ItemsSource="{Binding PresetModules}" ItemContainerStyle="{StaticResource PresetTreeItemStyle}"
+                          Background="Transparent" BorderThickness="0" Padding="4,0,0,6"
+                          PreviewMouseLeftButtonDown="PresetTree_OnPreviewMouseLeftButtonDown"
+                          VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                          VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.CanContentScroll="True"
+                          ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                          SelectedItemChanged="PresetTree_OnSelectedItemChanged">
+                    <TreeView.Resources>
+                        <Style TargetType="TreeViewItem" BasedOn="{StaticResource PresetTreeItemStyle}"/>
+                    </TreeView.Resources>
+                </TreeView>
+                <TextBlock Grid.Row="2" Text="No matching planets" HorizontalAlignment="Center" Foreground="{StaticResource MutedTextBrush}" Margin="0,15">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding PresetModules.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Border Grid.Row="3" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="13,8,10,7">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Save as…" Style="{StaticResource QuietButtonStyle}" Click="SaveTemplate_OnClick" ToolTip="Save this draft as a personal template"/>
+                        <TextBlock Text="Templates" Style="{StaticResource Heading}"/>
+                    </DockPanel>
                 </Border>
-                <Border x:Name="PreviewHost" Grid.Row="1" Margin="18" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1"
-                        Background="#020407" SizeChanged="PreviewHost_OnSizeChanged">
+                <GridSplitter Grid.Row="3" VerticalAlignment="Top" HorizontalAlignment="Stretch" Height="4" ResizeDirection="Rows"
+                              ResizeBehavior="PreviousAndNext" ToolTip="Resize the template list"/>
+                <ListBox x:Name="TemplateList" Grid.Row="4" ItemsSource="{Binding PersonalTemplates}"
+                         BorderThickness="0" Margin="8,0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" VirtualizingPanel.CacheLength="0"
+                         MouseDoubleClick="TemplateList_OnMouseDoubleClick">
+                    <ListBox.ItemTemplate>
+                        <DataTemplate>
+                            <DockPanel Background="Transparent" Margin="1,2" Tag="{Binding ElementName=Thumbnail}">
+                                <Grid Width="88" Height="50" Background="{StaticResource AppBackgroundBrush}" Margin="0,0,9,0">
+                                    <Image x:Name="Thumbnail" Loaded="TemplateImage_Loaded" Unloaded="TemplateImage_Unloaded"
+                                           RenderOptions.BitmapScalingMode="HighQuality" Stretch="UniformToFill"/>
+                                    <TextBlock Text="{Binding Tag, ElementName=Thumbnail}" FontSize="11" TextAlignment="Center" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}"/>
+                                </Grid>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                    <controls:SmallCaption Text="{Binding Description}" Foreground="{StaticResource MutedTextBrush}" FontSize="11.5"/>
+                                </StackPanel>
+                                <DockPanel.ToolTip>
+                                    <ToolTip Padding="8" DataContext="{Binding PlacementTarget, RelativeSource={RelativeSource Self}}">
+                                        <StackPanel Width="256">
+                                            <Image Source="{Binding Tag.Source}" Stretch="Uniform"/>
+                                            <TextBlock Text="{Binding DataContext.Name}" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,5,0,0"/>
+                                            <TextBlock Text="{Binding DataContext.Description}" TextWrapping="Wrap" Foreground="{StaticResource SecondaryBrush}"/>
+                                            <TextBlock Text="{Binding Tag.(AutomationProperties.HelpText)}" Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </ToolTip>
+                                </DockPanel.ToolTip>
+                            </DockPanel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+                <TextBlock Grid.Row="4" Text="Save a draft to reuse its appearance on another planet." TextWrapping="Wrap" FontSize="12"
+                           Foreground="{StaticResource MutedTextBrush}" Margin="14,4" IsHitTestVisible="False">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding PersonalTemplates.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,12,10">
+                    <Button Content="Delete" Click="DeleteTemplate_OnClick" Margin="0,0,8,0">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource QuietButtonStyle}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedItem, ElementName=TemplateList}" Value="{x:Null}">
+                                        <Setter Property="IsEnabled" Value="False"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
+                    <Button Content="Use template" Command="{Binding UseTemplateCommand}" CommandParameter="{Binding SelectedItem, ElementName=TemplateList}" Padding="10,4"/>
+                </StackPanel>
+            </Grid>
+
+            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch"/>
+            <views:PlanetPreviewPane Grid.Column="2" x:Name="Preview"/>
+            <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch"/>
+
+            <Grid Grid.Column="4" Background="{StaticResource PanelBrush}">
+                <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <DockPanel Margin="14,0,9,0">
+                    <Button DockPanel.Dock="Right" Content="Revert all" Style="{StaticResource QuietButtonStyle}" Click="ResetDraft_OnClick"
+                            IsEnabled="{Binding IsDirty}" ToolTip="Restore all original values. Undo brings the draft back."/>
+                    <Button DockPanel.Dock="Right" Content="Unlock all" Style="{StaticResource QuietButtonStyle}" Command="{Binding UnlockGroupsCommand}"
+                            ToolTip="Unlock all material groups for randomisation"/>
+                    <TextBlock Text="Material" Style="{StaticResource Heading}"/>
+                </DockPanel>
+                <DockPanel Grid.Row="1" Margin="12,0,12,12">
+                    <CheckBox DockPanel.Dock="Right" Margin="12,0,0,0" IsChecked="{Binding ChangedOnly}" Content="Changed only" VerticalAlignment="Center"/>
                     <Grid>
-                        <Viewbox Stretch="Uniform" StretchDirection="Both" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Grid Width="16" Height="9" Background="#020407">
-                                <Image x:Name="PreviewImage" Source="{Binding PreviewImage}" Stretch="Fill" SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="LowQuality"/>
-                            </Grid>
-                        </Viewbox>
-                        <TextBlock Text="Preparing live preview..." Foreground="{StaticResource MutedTextBrush}" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBox x:Name="ParameterSearch" Text="{Binding ParameterSearch, UpdateSourceTrigger=PropertyChanged, Delay=120}"
+                                 ToolTip="Filter by group, parameter or 2DA column (Ctrl+F)" AutomationProperties.Name="Filter material parameters"/>
+                        <TextBlock Text="Filter parameters or columns…">
                             <TextBlock.Style>
-                                <Style TargetType="TextBlock">
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Hint}">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding PreviewImage}" Value="{x:Null}">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Text, ElementName=ParameterSearch}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
                     </Grid>
-                </Border>
+                </DockPanel>
+                <ListBox Grid.Row="2" ItemsSource="{Binding VisibleGroups}" ItemTemplate="{StaticResource MaterialGroup}"
+                         Padding="10,0,8,12" Background="Transparent" BorderThickness="0"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                         ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
+                         VirtualizingPanel.VirtualizationMode="Standard" VirtualizingPanel.ScrollUnit="Pixel">
+                    <ListBox.ItemContainerStyle>
+                        <Style TargetType="ListBoxItem">
+                            <Setter Property="Focusable" Value="False"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </ListBox.ItemContainerStyle>
+                </ListBox>
+                <TextBlock Grid.Row="2" Text="No parameters match these filters." HorizontalAlignment="Center" Margin="0,14" Foreground="{StaticResource MutedTextBrush}">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding VisibleGroups.Count}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </Grid>
-
-            <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Stretch" Background="{StaticResource AppBackgroundBrush}"/>
-
-            <Border Grid.Column="4" Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1,0,0,0">
-                <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="44"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-                    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="12,0">
-                        <TextBlock Text="MATERIAL PARAMETERS" Foreground="{StaticResource AccentBrush}" FontWeight="Bold" VerticalAlignment="Center"/>
-                    </Border>
-                    <ListBox Grid.Row="1" ItemsSource="{Binding Groups}" Margin="0" Padding="10,8,10,14"
-                             Background="Transparent" BorderThickness="0"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
-                        <ListBox.ItemContainerStyle>
-                            <Style TargetType="ListBoxItem">
-                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                <Setter Property="Padding" Value="0"/>
-                                <Setter Property="Margin" Value="0"/>
-                                <Setter Property="Focusable" Value="False"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="ListBoxItem">
-                                            <ContentPresenter/>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </ListBox.ItemContainerStyle>
-                            <ListBox.ItemTemplate>
-                                <DataTemplate>
-                                    <StackPanel>
-                                    <Expander IsExpanded="{Binding ExpandedByDefault}" Margin="0,0,0,7" Foreground="{StaticResource TextBrush}">
-                                        <Expander.Header>
-                                            <StackPanel Margin="0,3,0,4" MaxWidth="390">
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                                                <TextBlock Text="{Binding Description}" Foreground="{StaticResource MutedTextBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                                            </StackPanel>
-                                        </Expander.Header>
-                                        <ItemsControl ItemsSource="{Binding Fields}" Margin="4,0,4,5">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel Margin="0,3,0,7" ToolTip="{Binding Description}">
-                                                        <Grid MinHeight="28" Visibility="{Binding IsMixer, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="138"/>
-                                                                <ColumnDefinition Width="*"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Text="{Binding DisplayName}" Foreground="{StaticResource MutedTextBrush}"
-                                                                       VerticalAlignment="Center" Margin="0,0,8,0" TextTrimming="CharacterEllipsis"/>
-                                                            <Grid Grid.Column="1">
-                                                                <TextBox Visibility="{Binding IsShader, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                                         Text="{Binding Primary.Value, UpdateSourceTrigger=PropertyChanged}" Padding="7,5"/>
-
-                                                                <ComboBox Visibility="{Binding IsTexture, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                                                          ItemsSource="{Binding TextureOptions}" IsEditable="False" IsTextSearchEnabled="True"
-                                                                          SelectedItem="{Binding Primary.Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                                          MaxDropDownHeight="420" Padding="4,3"/>
-
-                                                                <Grid Visibility="{Binding IsScalar, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="88"/></Grid.ColumnDefinitions>
-                                                                    <Slider Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" TickFrequency="{Binding Step}" IsSnapToTickEnabled="True"
-                                                                            primitives:Thumb.DragStarted="PropertySlider_OnDragStarted"
-                                                                            primitives:Thumb.DragCompleted="PropertySlider_OnDragCompleted"
-                                                                            Value="{Binding Primary.NumericValue, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                                                    <TextBox Grid.Column="1" Text="{Binding Primary.Value, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" HorizontalContentAlignment="Right"/>
-                                                                </Grid>
-
-                                                                <Grid Visibility="{Binding IsColorVector, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                                    <TextBox Text="{Binding ColorSummary, Mode=OneWay}" IsReadOnly="True" Padding="6,4" HorizontalContentAlignment="Left"/>
-                                                                    <Button Grid.Column="1" Width="28" Margin="4,0,0,0" Padding="3" Click="HdrColor_OnClick" ToolTip="Open HDR colour picker">
-                                                                        <Border Width="15" Height="15" Background="{Binding ColorBrush}" BorderBrush="#8AA0AE" BorderThickness="1"/>
-                                                                    </Button>
-                                                                </Grid>
-
-                                                                <Grid Visibility="{Binding IsPackedColor, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                                                    <TextBox Text="{Binding Primary.Value, UpdateSourceTrigger=PropertyChanged}" Padding="6,4" HorizontalContentAlignment="Left"/>
-                                                                    <Button Grid.Column="1" Width="28" Margin="4,0,0,0" Padding="3" Click="PackedColor_OnClick" ToolTip="Open colour wheel">
-                                                                        <Border Width="15" Height="15" Background="{Binding ColorBrush}" BorderBrush="#8AA0AE" BorderThickness="1"/>
-                                                                    </Button>
-                                                                </Grid>
-                                                            </Grid>
-                                                        </Grid>
-
-                                                        <StackPanel Visibility="{Binding IsMixer, Converter={StaticResource BooleanToVisibilityConverter}}">
-                                                            <TextBlock Text="{Binding DisplayName}" Foreground="#D8E0E7" FontWeight="SemiBold"/>
-                                                            <TextBlock Text="{Binding Description}" Foreground="{StaticResource MutedTextBrush}" FontSize="10" TextWrapping="Wrap" Margin="0,2,0,4"/>
-                                                            <ItemsControl ItemsSource="{Binding VisibleComponents}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate>
-                                                                        <Grid Margin="0,2">
-                                                                            <Grid.ColumnDefinitions>
-                                                                                <ColumnDefinition Width="120"/>
-                                                                                <ColumnDefinition Width="*"/>
-                                                                                <ColumnDefinition Width="82"/>
-                                                                            </Grid.ColumnDefinitions>
-                                                                            <TextBlock Text="{Binding Label}" Foreground="#B9C4CC" VerticalAlignment="Center"/>
-                                                                            <Slider Grid.Column="1"
-                                                                                    Minimum="{Binding DataContext.Minimum, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                                    Maximum="{Binding DataContext.Maximum, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                                    TickFrequency="{Binding DataContext.Step, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-                                                                                    primitives:Thumb.DragStarted="PropertySlider_OnDragStarted"
-                                                                                    primitives:Thumb.DragCompleted="PropertySlider_OnDragCompleted"
-                                                                                    IsSnapToTickEnabled="True" Value="{Binding NumericValue, UpdateSourceTrigger=PropertyChanged}"
-                                                                                    VerticalAlignment="Center" Margin="6,0,8,0"/>
-                                                                            <TextBox Grid.Column="2" Text="{Binding Value, UpdateSourceTrigger=PropertyChanged}" Padding="5,3" HorizontalContentAlignment="Right" ToolTip="{Binding ValidationError}"/>
-                                                                        </Grid>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                        </StackPanel>
-                                                        <Separator Margin="0,7,0,0" Background="{StaticResource BorderBrush}"/>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </Expander>
-                                    <Grid Visibility="{Binding ShowLinkTextureButton, Converter={StaticResource BooleanToVisibilityConverter}}"
-                                          Margin="4,0,4,11">
-                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                        <Button Content="Link texture..." Margin="0,0,4,0" Padding="10,6"
-                                                Click="LinkModuleTexture_OnClick"
-                                                ToolTip="Stage a local preview image and expose its seek-free texture reference in selected material menus."/>
-                                        <Button Grid.Column="1" Content="Manage textures..." Margin="4,0,0,0" Padding="10,6"
-                                                Click="ManageModuleTextures_OnClick"
-                                                ToolTip="Inspect or unlink custom Planet texture relationships from mounted modules."/>
-                                    </Grid>
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ListBox.ItemTemplate>
-                    </ListBox>
-                </Grid>
-            </Border>
         </Grid>
-
-        <Border Grid.Row="3" Background="{StaticResource PanelRaisedBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="14,0">
-            <Grid>
-                <StackPanel VerticalAlignment="Center" MaxWidth="900" HorizontalAlignment="Left">
-                    <TextBlock Text="{Binding StatusMessage}" Foreground="{StaticResource MutedTextBrush}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Content="Close" Padding="16,7" Margin="0,0,8,0" Click="Close_OnClick"/>
-                    <Button Content="Randomise" Padding="16,7" Margin="0,0,8,0" Command="{Binding RandomiseCommand}" ToolTip="Create a guarded variation from a BASEGAME planet appearance"/>
-                    <Button Content="Apply appearance" Padding="18,7" Command="{Binding ApplyCommand}" IsDefault="True" ToolTip="Stage this appearance as one undoable editor change (Ctrl+S)"/>
-                </StackPanel>
-            </Grid>
+        <Border Grid.Row="3" Background="{StaticResource AppBackgroundBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="16,0">
+            <DockPanel>
+                <Button Content="Close" DockPanel.Dock="Right" Padding="17,5" VerticalAlignment="Center" Click="Close_OnClick"/>
+                <TextBlock DockPanel.Dock="Right" Text="Open a writable module to apply drafts" Margin="12,0,15,0" VerticalAlignment="Center"
+                           Foreground="{StaticResource WarningBrush}" FontSize="12"
+                           Visibility="{Binding HasWritableModule, Converter={StaticResource InverseBooleanToVisibilityConverter}}"/>
+                <TextBlock Text="{Binding ChangedCount, StringFormat={}{0} changed}" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"
+                           Visibility="{Binding IsDirty, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,14,0"/>
+                <TextBlock ToolTip="{Binding StatusMessage}" VerticalAlignment="Center" FontSize="12" Margin="0,0,12,0"
+                           Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Text" Value="{Binding StatusMessage}"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                    <Setter Property="Text" Value="Apply stages this appearance. Commit in the main window writes it to the module."/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </DockPanel>
         </Border>
     </Grid>
 </Window>

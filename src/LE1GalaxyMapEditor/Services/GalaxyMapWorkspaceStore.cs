@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LE1GalaxyMapEditor.Models;
@@ -70,22 +69,14 @@ public sealed class GalaxyMapWorkspaceStore
     public const string FileName = "workspace.json";
     private const int CurrentSchemaVersion = 2;
 
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions Options = new(EditorStorage.Modules)
     {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        WriteIndented = true,
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-        Converters = { new JsonStringEnumConverter() }
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
 
     public GalaxyMapWorkspaceStore(string? settingsPath = null)
     {
-        SettingsPath = string.IsNullOrWhiteSpace(settingsPath)
-            ? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "LE1GalaxyMapEditor",
-                FileName)
-            : Path.GetFullPath(settingsPath);
+        SettingsPath = EditorStorage.PathFor(FileName, settingsPath);
     }
 
     public string SettingsPath { get; }
@@ -130,8 +121,7 @@ public sealed class GalaxyMapWorkspaceStore
             ActiveModuleTag = activeModuleTag,
             Modules = modules.Select(ToDto).ToList()
         };
-        var json = JsonSerializer.Serialize(dto, Options) + "\r\n";
-        AtomicFileWriter.Write(SettingsPath, new UTF8Encoding(false).GetBytes(json));
+        EditorStorage.Save(SettingsPath, dto, Options);
     }
 
     private static RememberedModule FromDto(ModuleDto dto, int schemaVersion)
@@ -157,12 +147,7 @@ public sealed class GalaxyMapWorkspaceStore
             dto.Tag ?? string.Empty,
             dto.Color,
             dto.LoadOrder,
-            new ModuleIdReservations(
-                ToRange(dto.Reservations?.Cluster),
-                ToRange(dto.Reservations?.System),
-                ToRange(dto.Reservations?.Planet),
-                ToRange(dto.Reservations?.Map),
-                ToRange(dto.Reservations?.Relay)),
+            dto.Reservations?.ToModel() ?? ModuleIdReservations.Empty,
             dto.ClusterTextures ?? new Dictionary<int, string>());
 
     private static ModuleDto ToDto(RememberedModule module)
@@ -182,21 +167,8 @@ public sealed class GalaxyMapWorkspaceStore
             Color = module.Color,
             LoadOrder = module.LoadOrder,
             ClusterTextures = module.ClusterTextureLinks.ToDictionary(pair => pair.Key, pair => pair.Value),
-            Reservations = new ReservationDto
-            {
-                Cluster = FromRange(module.Reservations.Cluster),
-                System = FromRange(module.Reservations.System),
-                Planet = FromRange(module.Reservations.Planet),
-                Map = FromRange(module.Reservations.Map),
-                Relay = FromRange(module.Reservations.Relay)
-            }
+            Reservations = ReservationDto.From(module.Reservations)
         };
-
-    private static RowIdRange? ToRange(RangeDto? range)
-        => range is null ? null : new RowIdRange(range.Start, range.End);
-
-    private static RangeDto? FromRange(RowIdRange? range)
-        => range is null ? null : new RangeDto { Start = range.Value.Start, End = range.Value.End };
 
     private sealed class WorkspaceDto
     {
@@ -223,20 +195,5 @@ public sealed class GalaxyMapWorkspaceStore
         public int LoadOrder { get; set; }
         public ReservationDto? Reservations { get; set; }
         public Dictionary<int, string>? ClusterTextures { get; set; }
-    }
-
-    private sealed class ReservationDto
-    {
-        public RangeDto? Cluster { get; set; }
-        public RangeDto? System { get; set; }
-        public RangeDto? Planet { get; set; }
-        public RangeDto? Map { get; set; }
-        public RangeDto? Relay { get; set; }
-    }
-
-    private sealed class RangeDto
-    {
-        public int Start { get; set; }
-        public int End { get; set; }
     }
 }

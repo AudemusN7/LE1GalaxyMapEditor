@@ -11,7 +11,6 @@ namespace LE1GalaxyMapEditor.Views;
 
 public partial class ModuleSetupWindow : Window
 {
-    private readonly bool _selectParentFolder;
     private readonly Func<bool>? _setActiveAction;
     private readonly Func<bool>? _unlinkAction;
     private readonly Func<bool>? _forgetAction;
@@ -39,7 +38,6 @@ public partial class ModuleSetupWindow : Window
     {
         InitializeComponent();
         DarkTitleBar.Apply(this);
-        _selectParentFolder = selectParentFolder;
         _setActiveAction = setActiveAction;
         _unlinkAction = unlinkAction;
         _forgetAction = forgetAction;
@@ -50,21 +48,13 @@ public partial class ModuleSetupWindow : Window
         NameBox.Text = suggestedName;
         TagBox.Text = suggestedTag;
         LoadOrderBox.Text = suggestedLoadOrder.ToString();
-        ApplyRanges(suggestedReservations);
+        Ranges.SetRanges(suggestedReservations);
         TlkLocaleBox.ItemsSource = GalaxyMapModule.SupportedTlkLocales.OrderBy(locale => locale.ToString());
         TlkLocaleBox.SelectedItem = GalaxyMapModule.SupportedTlkLocales.Contains(suggestedTlkLocale)
             ? suggestedTlkLocale
             : MELocalization.INT;
-        foreach (var packagePath in suggestedResourcePackages ?? [])
-        {
-            if (!string.IsNullOrWhiteSpace(packagePath) &&
-                !_resourcePackagePaths.Contains(packagePath, StringComparer.OrdinalIgnoreCase))
-            {
-                _resourcePackagePaths.Add(Path.GetFullPath(packagePath));
-            }
-        }
-
-        RefreshResourcePackages();
+        ResourcePackageList.SelectionChanged += (_, _) => RemoveResource.IsEnabled = ResourcePackageList.SelectedItem is string;
+        AddResourcePackages(suggestedResourcePackages ?? []);
         PccSettingsPanel.Visibility = identityReadOnly ? Visibility.Visible : Visibility.Collapsed;
 
         if (identityReadOnly)
@@ -144,21 +134,6 @@ public partial class ModuleSetupWindow : Window
         }
     }
 
-    private void ApplyRanges(ModuleIdReservations reservations)
-    {
-        SetRange(ClusterStartBox, ClusterEndBox, reservations.Cluster);
-        SetRange(SystemStartBox, SystemEndBox, reservations.System);
-        SetRange(PlanetStartBox, PlanetEndBox, reservations.Planet);
-        SetRange(MapStartBox, MapEndBox, reservations.Map);
-        SetRange(RelayStartBox, RelayEndBox, reservations.Relay);
-    }
-
-    private static void SetRange(TextBox startBox, TextBox endBox, RowIdRange? range)
-    {
-        startBox.Text = range?.Start.ToString() ?? string.Empty;
-        endBox.Text = range?.End.ToString() ?? string.Empty;
-    }
-
     private void BrowseButton_OnClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFolderDialog { Title = "Choose the parent folder for galaxy-map modules" };
@@ -214,13 +189,7 @@ public partial class ModuleSetupWindow : Window
                 throw new InvalidOperationException("The selected destination folder does not exist.");
             }
 
-            var reservations = new ModuleIdReservations(
-                ReadRange("Cluster", ClusterStartBox, ClusterEndBox),
-                ReadRange("System", SystemStartBox, SystemEndBox),
-                ReadRange("Planet", PlanetStartBox, PlanetEndBox),
-                ReadRange("Map", MapStartBox, MapEndBox),
-                ReadRange("Relay", RelayStartBox, RelayEndBox));
-
+            var reservations = Ranges.ReadRanges();
             if (!int.TryParse(LoadOrderBox.Text.Trim(), out var loadOrder) || loadOrder < 0)
             {
                 throw new InvalidOperationException("Mount priority must be a whole number of zero or greater.");
@@ -249,23 +218,6 @@ public partial class ModuleSetupWindow : Window
         }
     }
 
-    private static RowIdRange? ReadRange(string table, TextBox startBox, TextBox endBox)
-    {
-        var startText = startBox.Text.Trim();
-        var endText = endBox.Text.Trim();
-        if (startText.Length == 0 && endText.Length == 0)
-        {
-            return null;
-        }
-
-        if (!int.TryParse(startText, out var start) || !int.TryParse(endText, out var end) || start < 0 || end < start)
-        {
-            throw new InvalidOperationException($"Enter a valid inclusive {table} row range.");
-        }
-
-        return new RowIdRange(start, end);
-    }
-
     private static string RequireText(string value, string message)
         => string.IsNullOrWhiteSpace(value) ? throw new InvalidOperationException(message) : value.Trim();
 
@@ -279,19 +231,18 @@ public partial class ModuleSetupWindow : Window
             CheckFileExists = true
         };
 
-        if (dialog.ShowDialog(this) != true)
-        {
-            return;
-        }
+        if (dialog.ShowDialog(this) == true) AddResourcePackages(dialog.FileNames);
+    }
 
-        foreach (var packagePath in dialog.FileNames.Select(Path.GetFullPath))
+    private void AddResourcePackages(IEnumerable<string> packages)
+    {
+        foreach (var package in packages)
         {
-            if (!_resourcePackagePaths.Contains(packagePath, StringComparer.OrdinalIgnoreCase))
-            {
-                _resourcePackagePaths.Add(packagePath);
-            }
+            if (string.IsNullOrWhiteSpace(package)) continue;
+            var path = Path.GetFullPath(package);
+            if (!_resourcePackagePaths.Contains(path, StringComparer.OrdinalIgnoreCase))
+                _resourcePackagePaths.Add(path);
         }
-
         RefreshResourcePackages();
     }
 

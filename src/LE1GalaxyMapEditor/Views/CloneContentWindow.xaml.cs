@@ -16,7 +16,7 @@ public partial class CloneContentWindow : Window
         RowIdBox.Text = suggestedRowId.ToString(CultureInfo.InvariantCulture);
         LabelBox.Text = suggestedLabel;
         NameBox.Text = "0";
-        NameTextBox.Text = $"Copy of {source switch { Cluster c => c.DisplayName, GalaxySystem s => s.DisplayName, Planet p => p.DisplayName, _ => source.Table.ToString() }}";
+        NameTextBox.Text = $"Copy of {(source is GalaxyMapMarker marker ? marker.InternalName : source.Table.ToString())}";
         ChildrenBox.Visibility = source is Planet ? Visibility.Collapsed : Visibility.Visible;
         ChildrenBox.Content = source is Cluster ? "Clone all Systems, Planets and linked rows" : "Clone all Planets and linked rows";
     }

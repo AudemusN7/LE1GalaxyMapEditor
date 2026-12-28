@@ -1,6 +1,7 @@
 using System.Windows;
 using LE1GalaxyMapEditor.Infrastructure;
 using LE1GalaxyMapEditor.Models;
+using LE1GalaxyMapEditor.Services;
 using LE1GalaxyMapEditor.Workflows.Editing;
 using Microsoft.Win32;
 
@@ -23,7 +24,7 @@ public partial class PlanetTextureLinkWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "Choose Planet preview texture",
-            Filter = "Image files (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|All files (*.*)|*.*",
+            Filter = GalaxyMapTextureService.ImageFilter,
             Multiselect = false,
             CheckFileExists = true
         };

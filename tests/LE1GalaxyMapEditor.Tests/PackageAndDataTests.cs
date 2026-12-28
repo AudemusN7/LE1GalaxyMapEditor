@@ -108,7 +108,7 @@ internal static partial class Program
 
         var viewModel = new MainViewModel(
             loader,
-            new GalaxyMapTextureService(FindTextureDirectory()));
+            new GalaxyMapTextureService());
         True(viewModel.LoadBuiltIn(), "MainViewModel loads the embedded source");
         Equal(CsvGalaxyMapLoader.BuiltInSourceName, viewModel.SourceFolder, "built-in source appears in the UI");
     }

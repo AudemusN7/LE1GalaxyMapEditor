@@ -63,6 +63,16 @@ internal static class GalaxyMapIdentity
         return new GalaxyMapLabelParseResult(GalaxyMapLabelParseStatus.Parsed, suffix);
     }
 
+    // Syntax only. New labels and existing identities have different allowed ranges.
+    public static bool TryLabelSuffix(string label, string prefix, out int suffix)
+    {
+        suffix = 0;
+        if (!Enum.TryParse<GalaxyMapIdentityKind>(prefix, ignoreCase: true, out var kind)) return false;
+        var parsed = ParseLabelSyntax(label, kind);
+        suffix = parsed.Suffix;
+        return parsed.Status == GalaxyMapLabelParseStatus.Parsed;
+    }
+
     public static bool IsValidExistingSuffix(GalaxyMapIdentityKind kind, int suffix)
         => suffix > 0 && suffix <= GalaxyMapIdentityLimits.MaxLabel(kind);
 

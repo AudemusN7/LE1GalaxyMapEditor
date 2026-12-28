@@ -1,0 +1,121 @@
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.TlkEditorWindow" x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls"
+        Title="Edit DLC talk table" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Width="920" Height="630" MinWidth="760" MinHeight="530" FontSize="13"
+        Background="{StaticResource AppBackgroundBrush}" Foreground="{StaticResource TextBrush}"
+        Closing="Window_Closing" PreviewKeyDown="Window_PreviewKeyDown">
+    <Grid Background="{StaticResource AppBackgroundBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="19,14">
+            <StackPanel>
+                <TextBlock FontFamily="{StaticResource HeaderFont}" Text="Global Talk Table" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Normal"/>
+                <TextBlock FontFamily="{StaticResource BodyFont}" x:Name="ModuleName" FontSize="16" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" FontWeight="Normal" TextTrimming="CharacterEllipsis" Margin="0,4,0,11"/>
+                <DockPanel>
+                    <TextBlock Text="Locale" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                    <ComboBox x:Name="Locales" Width="90" SelectionChanged="Locale_Changed" AutomationProperties.Name="Target locale"/>
+                    <TextBlock Text="PCC and export" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" Margin="18,0,9,0"/>
+                    <ComboBox x:Name="Exports" FontFamily="Segoe UI" SelectionChanged="Export_Changed" AutomationProperties.Name="Target PCC and export"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="285"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,1,0" Padding="12,12,12,8">
+                <DockPanel>
+                    <controls:SearchBox DockPanel.Dock="Top" x:Name="Search" Hint="Filter by ID or text" TextChanged="Search_Changed" Margin="0,0,0,10"/>
+                    <DockPanel DockPanel.Dock="Bottom" Margin="4,8,0,0">
+                        <Button x:Name="NewString" DockPanel.Dock="Right" Content="+ New string" Click="NewString_Click"
+                                ToolTip="Use the next StrRef and add the same starting text to matching language PCCs."/>
+                        <TextBlock x:Name="Count" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center"
+                                   TextWrapping="Wrap" Margin="0,0,6,0" FontSize="12"/>
+                    </DockPanel>
+                    <ListBox x:Name="Entries" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             SelectionChanged="Entry_Changed" VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="DLC strings">
+                        <ListBox.Template>
+                            <ControlTemplate TargetType="ListBox">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                              CanContentScroll="True" Focusable="False">
+                                    <ItemsPresenter/>
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ListBox.Template>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+                                <Setter Property="Cursor" Value="Hand"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border Background="{TemplateBinding Background}" CornerRadius="4" Padding="4,3">
+                                                <ContentPresenter/>
+                                            </Border>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="6,4">
+                                    <DockPanel>
+                                        <TextBlock Text="{Binding Staged}" DockPanel.Dock="Right" Foreground="{StaticResource WarningBrush}" FontSize="11"/>
+                                        <TextBlock Text="{Binding Id}" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                                    </DockPanel>
+                                    <TextBlock Text="{Binding Caption}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+            <Grid Grid.Column="1" Margin="20,16,20,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel>
+                    <TextBlock Text="StrRef" VerticalAlignment="Center" Foreground="{StaticResource MutedTextBrush}" Margin="0,0,10,0"/>
+                    <TextBox x:Name="StringId" Width="122" TextChanged="StringId_Changed" AutomationProperties.Name="String reference"/>
+                    <TextBlock x:Name="Role" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="12,0,0,0" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <DockPanel Grid.Row="1" Margin="0,12,0,7">
+                    <Button DockPanel.Dock="Right" x:Name="CopyToDraft" Content="Copy to draft" Style="{StaticResource QuietButtonStyle}" Click="Copy_Click"
+                            ToolTip="Copy the current string into the editable box."/>
+                    <TextBlock x:Name="MapSource" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{StaticResource MutedTextBrush}"/>
+                </DockPanel>
+                <TextBox Grid.Row="2" x:Name="MapText" Background="{StaticResource PanelBrush}" IsReadOnly="True" TextWrapping="Wrap"
+                         AutomationProperties.Name="Current string"
+                         ToolTip="The text the editor finds for this StrRef and locale, including staged edits. A higher priority DLC or another export can supply it."
+                         Foreground="{StaticResource MutedTextBrush}" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" MaxHeight="78" Padding="9"/>
+                <TextBox Grid.Row="3" x:Name="Draft" TextChanged="Draft_Changed" AcceptsReturn="True" TextWrapping="Wrap"
+                         FontSize="15" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Padding="10" Margin="0,12,0,12"
+                         AutomationProperties.Name="New text in selected export"/>
+                <CheckBox Grid.Row="4" x:Name="Both" IsChecked="True" Click="Both_Click" Visibility="Collapsed"
+                          ToolTip="Update both male and female exports. Your choice applies until you close this window."/>
+                <TextBlock Grid.Row="5" x:Name="OtherText" Margin="0,6,0,0" FontSize="12" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+        </Grid>
+        <Border Grid.Row="2" Padding="16,12" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Background="{StaticResource PanelBrush}">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="Revert" Content="Revert draft" Click="Revert_Click" Style="{StaticResource QuietButtonStyle}"/>
+                    <Button Content="Close" IsCancel="True" Margin="10,0"/>
+                    <Button x:Name="Stage" Content="Stage text" Style="{StaticResource PrimaryButtonStyle}" ToolTip="Stage text in the workspace (Ctrl+S)" Click="Stage_Click"/>
+                </StackPanel>
+                <TextBlock x:Name="Status" VerticalAlignment="Center" Margin="0,0,12,0" Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

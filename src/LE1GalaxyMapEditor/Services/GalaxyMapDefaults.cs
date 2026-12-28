@@ -8,20 +8,32 @@ namespace LE1GalaxyMapEditor.Services;
 /// </summary>
 public static class GalaxyMapDefaults
 {
-    public const int AlwaysConditional = 1;
-    public const int AlwaysFunction = 974;
-    public const int AlwaysParameter = 1;
-    public const int HiddenFunction = 975;
+    public const string AlwaysFunction = "974";
+    public const string HiddenFunction = "975";
 
     public static string ExtraValue(GalaxyMapTable table, string column)
-        => table switch
+    {
+        if (table is GalaxyMapTable.Map or GalaxyMapTable.Relay) return string.Empty;
+        return (table, column.ToUpperInvariant()) switch
         {
-            GalaxyMapTable.Cluster => ClusterExtraValue(column),
-            GalaxyMapTable.System => SystemExtraValue(column),
-            GalaxyMapTable.Planet => PlanetExtraValue(column),
-            GalaxyMapTable.PlotPlanet => PlotPlanetExtraValue(column),
+            (_, "VISIBLECONDITIONAL" or "USABLECONDITIONAL" or "VISIBLEPARAMETER" or "USABLEPARAMETER") => "1",
+            (_, "VISIBLEFUNCTION" or "USABLEFUNCTION") => AlwaysFunction,
+            (GalaxyMapTable.Cluster or GalaxyMapTable.System, "COLOUR" or "COLOUR2") => "-1",
+            (GalaxyMapTable.Cluster, "NEBULARDENSITY" or "CLOUDTILE") => "1",
+            (GalaxyMapTable.Cluster, "SPHEREINTENSITY") => "3",
+            (GalaxyMapTable.System, "FLARETINT") => "-1",
+            (GalaxyMapTable.System, "EXITMAP") => "0",
+            (GalaxyMapTable.Planet, "SUNCOLOR0" or "SUNCOLOR1" or "SUNCOLOR2") => "-1",
+            (GalaxyMapTable.Planet, "SHADER" or "CONTINENTMASK01" or "CONTINENTMASK02" or
+                "CONTINENT_TEXTURE" or "OCEAN_TEXTURE" or "ATMOSPHEREMASTER" or "CITY_EMISSIVE" or
+                "NORMAL_MAP" or "EVENTMESSAGE") => string.Empty,
+            (GalaxyMapTable.Planet, "USABLEPLANETFUNCTION") => HiddenFunction,
+            (GalaxyMapTable.Planet, "USABLEPLANETCONDITIONAL" or "USABLEPLANETPARAMETER" or
+                "EVENTPARAMETER" or "OPACITY") => "1",
+            (GalaxyMapTable.Planet, _) => "0",
             _ => string.Empty
         };
+    }
 
     public static void ApplyPlanetTemplate(Planet row, PlanetCreationTemplate template)
     {
@@ -31,8 +43,7 @@ public static class GalaxyMapDefaults
             PlanetCreationTemplate.GenericPlanet => (1, 0, 1, 4d),
             PlanetCreationTemplate.RingedPlanet => (1, 2, 1, 5d),
             PlanetCreationTemplate.AsteroidBelt => (2, 0, 0, 0.01d),
-            PlanetCreationTemplate.HiddenAnomaly => (0, 1, 2, 1d),
-            PlanetCreationTemplate.AnomalyOrShip => (0, 1, 2, 1d),
+            PlanetCreationTemplate.HiddenAnomaly or PlanetCreationTemplate.AnomalyOrShip => (0, 1, 2, 1d),
             _ => throw new ArgumentOutOfRangeException(nameof(template), template, null)
         };
         row.RingColor = -1;
@@ -57,70 +68,11 @@ public static class GalaxyMapDefaults
         // Vanilla hidden asteroid/anomaly entries and asteroid-belt anchors use
         // 975 for visibility. Hidden anomalies retain independent interaction
         // rules; every vanilla asteroid belt uses 975 for all three rule scopes.
-        row.SetExtraField("VisibleConditional", "1");
-        row.SetExtraField("VisibleFunction", HiddenFunction.ToString());
-        row.SetExtraField("VisibleParameter", "1");
-        row.SetExtraField("UsableConditional", "1");
-        row.SetExtraField("UsableFunction", (template == PlanetCreationTemplate.AsteroidBelt ? HiddenFunction : AlwaysFunction).ToString());
-        row.SetExtraField("UsableParameter", "1");
-        row.SetExtraField("UsablePlanetConditional", "1");
-        row.SetExtraField("UsablePlanetFunction", HiddenFunction.ToString());
-        row.SetExtraField("UsablePlanetParameter", "1");
-    }
-
-    private static string ClusterExtraValue(string column) => column.ToUpperInvariant() switch
-    {
-        "COLOUR" or "COLOUR2" => "-1",
-        "NEBULARDENSITY" or "CLOUDTILE" => "1",
-        "SPHEREINTENSITY" => "3",
-        "VISIBLECONDITIONAL" or "USABLECONDITIONAL" => "1",
-        "VISIBLEFUNCTION" or "USABLEFUNCTION" => "974",
-        "VISIBLEPARAMETER" or "USABLEPARAMETER" => "1",
-        _ => string.Empty
-    };
-
-    private static string SystemExtraValue(string column) => column.ToUpperInvariant() switch
-    {
-        "COLOUR" or "COLOUR2" or "FLARETINT" => "-1",
-        "EXITMAP" => "0",
-        "VISIBLECONDITIONAL" or "USABLECONDITIONAL" => "1",
-        "VISIBLEFUNCTION" or "USABLEFUNCTION" => "974",
-        "VISIBLEPARAMETER" or "USABLEPARAMETER" => "1",
-        _ => string.Empty
-    };
-
-    private static string PlanetExtraValue(string column)
-    {
-        var upper = column.ToUpperInvariant();
-        if (upper is "SUNCOLOR0" or "SUNCOLOR1" or "SUNCOLOR2")
+        foreach (var scope in Enum.GetValues<AvailabilityScope>())
         {
-            return "-1";
+            bool enabled = scope == AvailabilityScope.Usable && template == PlanetCreationTemplate.HiddenAnomaly;
+            foreach (var (column, value) in AvailabilityPreset.ScopeValues(scope, enabled))
+                row.SetExtraField(column, value);
         }
-
-        if (upper is "SHADER" or "CONTINENTMASK01" or "CONTINENTMASK02" or
-            "CONTINENT_TEXTURE" or "OCEAN_TEXTURE" or "ATMOSPHEREMASTER" or
-            "CITY_EMISSIVE" or "NORMAL_MAP" or "EVENTMESSAGE")
-        {
-            return string.Empty;
-        }
-
-        return upper switch
-        {
-            "VISIBLECONDITIONAL" or "USABLECONDITIONAL" or "USABLEPLANETCONDITIONAL" => "1",
-            "VISIBLEFUNCTION" or "USABLEFUNCTION" => "974",
-            "USABLEPLANETFUNCTION" => "975",
-            "VISIBLEPARAMETER" or "USABLEPARAMETER" or "USABLEPLANETPARAMETER" => "1",
-            "EVENTPARAMETER" => "1",
-            "OPACITY" => "1",
-            _ => "0"
-        };
     }
-
-    private static string PlotPlanetExtraValue(string column) => column.ToUpperInvariant() switch
-    {
-        "VISIBLECONDITIONAL" or "USABLECONDITIONAL" => "1",
-        "VISIBLEFUNCTION" or "USABLEFUNCTION" => "974",
-        "VISIBLEPARAMETER" or "USABLEPARAMETER" => "1",
-        _ => string.Empty
-    };
 }

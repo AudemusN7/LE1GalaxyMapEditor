@@ -97,6 +97,23 @@ public sealed class CommitPreviewBuilder(
             }
         }
 
+        foreach (var package in session.Changes.TalkEdits
+                     .GroupBy(edit => (edit.Target.ModuleTag, edit.Target.FileName))
+                     .OrderBy(group => group.Key.FileName, StringComparer.OrdinalIgnoreCase))
+        {
+            var (tag, fileName) = package.Key;
+            var module = FindLayer(workspace, tag)?.Module;
+            var entries = package.OrderBy(edit => edit.Target.ExportIndex).ThenBy(edit => edit.StringRef)
+                .Select(edit => new CommitPreviewEntry(
+                    $"{edit.Target.Locale} · {edit.Target.ExportPath} · StrRef {edit.StringRef}",
+                    edit.PreviousText is null ? [edit.Text] : [$"{edit.PreviousText}  →  {edit.Text}"],
+                    edit.PreviousText is null ? "NEW" : "TLK"))
+                .ToArray();
+            sections.Add(new CommitPreviewSection(module is null ? tag : ModuleDisplay(module), fileName, entries));
+            files.Add((tag, fileName));
+            changeCount += entries.Length;
+        }
+
         foreach (var tag in session.Changes.DirtyModuleMetadata.OrderBy(tag => tag, StringComparer.OrdinalIgnoreCase))
         {
             var module = FindLayer(workspace, tag)?.Module;

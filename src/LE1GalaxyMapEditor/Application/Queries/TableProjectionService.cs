@@ -41,96 +41,69 @@ public sealed class TableProjectionService(EditorSession session)
 {
     public MergedTableSnapshot Project(GalaxyMapTable table)
     {
+        var source = Read(table);
+        return new MergedTableSnapshot(table, source.Columns,
+            source.Rows.Select(row => row.Snapshot(source.Columns)).ToArray(), source.Revision);
+    }
+
+    // The grid consumes rows in column order. Only callers requesting a full
+    // snapshot need a dictionary and the entire override stack for every cell.
+    internal TableSource Read(GalaxyMapTable table)
+    {
         var workspace = session.Workspace;
-        if (workspace is null)
+        var document = session.Document;
+        var columns = workspace is null && document is not null
+            ? Columns(document, table)
+            : CanonicalColumns(table);
+        if (document is null) return new(columns, [], session.Revision);
+
+        var dirty = session.Changes.DirtyTables;
+        var rows = EffectiveRows(document, table).OrderBy(row => row.RowId).Select(row =>
         {
-            var document = session.Document;
-            if (document is null)
+            var chain = workspace?.GetOverrideChain(row.Key) ?? [row];
+            var winner = chain.LastOrDefault()?.Origin?.Module ?? row.Origin?.Module ?? GalaxyMapModule.BaseGame;
+            var staged = workspace is not null && dirty.TryGetValue(winner.Tag, out var tables) && tables.Contains(table);
+            return new RowSource(row, chain, winner, staged);
+        }).ToArray();
+        return new(columns, rows, session.Revision);
+    }
+
+    internal sealed record TableSource(
+        IReadOnlyList<TableColumn> Columns, IReadOnlyList<RowSource> Rows, long Revision);
+
+    internal readonly record struct RowSource(
+        GalaxyMapRow Row, IReadOnlyList<GalaxyMapRow> Chain, GalaxyMapModule Winner, bool Staged)
+    {
+        internal CellValue Read(string column)
+        {
+            var raw = GalaxyMapRowValueAccessor.GetValue(Row, column);
+            var lower = Chain.Count > 1 ? GalaxyMapRowValueAccessor.GetValue(Chain[^2], column) : null;
+            return new(raw, Display(raw), Staged && Row.CsvSnapshot?.IsDirty(column) == true,
+                Chain.Count > 1 && !Equals(raw, lower), Chain.Count > 1 ? Display(lower) : null);
+        }
+
+        internal MergedTableRow Snapshot(IReadOnlyList<TableColumn> columns)
+        {
+            var cells = new Dictionary<string, MergedTableCell>(columns.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var column in columns)
             {
-                return new MergedTableSnapshot(table, CanonicalColumns(table), [], session.Revision);
+                var cell = Read(column.Name);
+                var instances = new CellInstanceValue[Chain.Count];
+                for (var i = 0; i < Chain.Count; i++)
+                {
+                    var row = Chain[i];
+                    var module = row.Origin?.Module ?? GalaxyMapModule.BaseGame;
+                    var value = GalaxyMapRowValueAccessor.GetValue(row, column.Name);
+                    instances[i] = new(value, Display(value), module.Tag, module.Color);
+                }
+                cells.Add(column.Name, new(cell.Text, cell.Raw, Winner.Tag, Winner.Color, Winner,
+                    cell.Staged, cell.Differs, instances));
             }
-
-            var referenceColumns = Columns(document, table);
-            var referenceRows = EffectiveRows(document, table)
-                .OrderBy(row => row.RowId)
-                .Select(row => ProjectReferenceRow(row, referenceColumns))
-                .ToArray();
-            return new MergedTableSnapshot(table, referenceColumns, referenceRows, session.Revision);
+            return new(Row.Key, cells);
         }
-
-        // Writable module CSVs are accepted only when their header count, names and
-        // order match the canonical 2DA schema. Do not manufacture editable columns
-        // from malformed in-memory rows: Legendary Explorer could not import them.
-        var columns = CanonicalColumns(table);
-        var rows = EffectiveRows(workspace.EffectiveDocument, table)
-            .OrderBy(row => row.RowId)
-            .Select(row => ProjectRow(workspace, row, columns))
-            .ToArray();
-        return new MergedTableSnapshot(table, columns, rows, session.Revision);
     }
 
-    private MergedTableRow ProjectRow(
-        GalaxyMapWorkspace workspace,
-        GalaxyMapRow effectiveRow,
-        IReadOnlyList<TableColumn> columns)
-    {
-        var chain = workspace.GetOverrideChain(effectiveRow.Key);
-        var winningModule = chain.LastOrDefault()?.Origin?.Module ??
-                            effectiveRow.Origin?.Module ??
-                            GalaxyMapModule.BaseGame;
-        var tableIsStaged = session.Changes.DirtyTables.TryGetValue(winningModule.Tag, out var dirtyTables) &&
-                            dirtyTables.Contains(effectiveRow.Table);
-        var cells = new Dictionary<string, MergedTableCell>(StringComparer.OrdinalIgnoreCase);
-        foreach (var column in columns)
-        {
-            var instances = chain.Select(row =>
-            {
-                var raw = GalaxyMapRowValueAccessor.GetValue(row, column.Name);
-                var module = row.Origin?.Module ?? GalaxyMapModule.BaseGame;
-                return new CellInstanceValue(raw, Display(raw), module.Tag, module.Color);
-            }).ToArray();
-            var rawValue = GalaxyMapRowValueAccessor.GetValue(effectiveRow, column.Name);
-            var differs = instances.Length > 1 && !ValuesEqual(
-                instances[^1].RawValue,
-                instances[^2].RawValue);
-            cells[column.Name] = new MergedTableCell(
-                Display(rawValue),
-                rawValue,
-                winningModule.Tag,
-                winningModule.Color,
-                winningModule,
-                tableIsStaged && effectiveRow.CsvSnapshot?.IsDirty(column.Name) == true,
-                differs,
-                instances);
-        }
-
-        return new MergedTableRow(effectiveRow.Key, cells);
-    }
-
-    private static MergedTableRow ProjectReferenceRow(
-        GalaxyMapRow row,
-        IReadOnlyList<TableColumn> columns)
-    {
-        var module = row.Origin?.Module ?? GalaxyMapModule.BaseGame;
-        var cells = columns.ToDictionary(
-            column => column.Name,
-            column =>
-            {
-                var raw = GalaxyMapRowValueAccessor.GetValue(row, column.Name);
-                var instance = new CellInstanceValue(raw, Display(raw), module.Tag, module.Color);
-                return new MergedTableCell(
-                    instance.DisplayValue,
-                    raw,
-                    module.Tag,
-                    module.Color,
-                    module,
-                    IsStaged: false,
-                    DiffersFromLowerInstance: false,
-                    [instance]);
-            },
-            StringComparer.OrdinalIgnoreCase);
-        return new MergedTableRow(row.Key, cells);
-    }
+    internal readonly record struct CellValue(object? Raw, string Text, bool Staged, bool Differs, string? Lower);
 
     private static IReadOnlyList<TableColumn> Columns(GalaxyMapDocument document, GalaxyMapTable table)
     {
@@ -172,11 +145,6 @@ public sealed class TableProjectionService(EditorSession session)
             GalaxyMapTable.Relay => document.Relays,
             _ => throw new ArgumentOutOfRangeException(nameof(table), table, null)
         };
-
-    private static bool ValuesEqual(object? left, object? right)
-        => left is double leftNumber && right is double rightNumber
-            ? leftNumber.Equals(rightNumber)
-            : Equals(left, right);
 
     private static string Display(object? value) => value switch
     {

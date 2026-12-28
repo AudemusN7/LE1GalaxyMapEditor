@@ -15,9 +15,11 @@ public sealed record GalaxyMapTlkLookup(
     int SourceExportUIndex,
     string SourceExportName,
     int Priority,
-    bool IsOverride);
+    bool IsOverride,
+    bool IsStaged = false,
+    bool IsModuleSource = false);
 
-/// <summary>Editor-owned lookup index built from Legendary Explorer's LE1 TLK selection.</summary>
+/// <summary>Mount-ordered DLC talk files, then Legendary Explorer's read-only TLK selection.</summary>
 public sealed class GalaxyMapTlkService
 {
     public const string TalkFileClassName = "BioTlkFile";
@@ -25,6 +27,10 @@ public sealed class GalaxyMapTlkService
         = new ReadOnlyDictionary<(MELocalization, int), GalaxyMapTlkLookup>(
             new Dictionary<(MELocalization, int), GalaxyMapTlkLookup>());
     private IReadOnlyList<string> _diagnostics = [];
+    private IReadOnlyList<MountedExport> _mounted = [];
+    private (string Tag, string Folder, int Priority)[]? _sourceMounts;
+    private Dictionary<(TlkExportTarget Target, int Id), string> _staged = [];
+    private readonly Dictionary<(MELocalization Locale, int StringRef), GalaxyMapTlkLookup> _preview = [];
 
     public GalaxyMapTlkService(string? cachePath = null)
     {
@@ -41,11 +47,23 @@ public sealed class GalaxyMapTlkService
     public IReadOnlySet<MELocalization> AvailableLocales { get; private set; }
         = new HashSet<MELocalization>();
 
-    public void Reload(IEnumerable<GalaxyMapModule>? modules = null)
+    public void Reload(IEnumerable<GalaxyMapModule>? modules = null, bool onlyIfMountsChanged = false)
     {
+        // Remember the scanned mounts, including DLCs with no readable exports.
+        // A history restore clones layers even when their lookup sources match.
+        var sources = (modules ?? [])
+            .Where(module => module.IsPccBacked && !string.IsNullOrWhiteSpace(module.FolderPath))
+            .OrderBy(module => module.LoadOrder)
+            .ThenBy(module => module.Tag, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var mounts = sources.Select(module =>
+            (module.Tag, module.FolderPath!.ToUpperInvariant(), module.LoadOrder)).ToArray();
+        if (onlyIfMountsChanged && _sourceMounts is not null && _sourceMounts.SequenceEqual(mounts)) return;
+        _sourceMounts = mounts;
+
         var diagnostics = new List<string>();
         var loaded = new List<LoadedTlkSource>();
-        LoadModuleTalkFiles(modules ?? [], loaded, diagnostics);
+        LoadModuleTalkFiles(sources, loaded, diagnostics);
 
         if (!File.Exists(CachePath))
         {
@@ -118,24 +136,118 @@ public sealed class GalaxyMapTlkService
     }
 
     public GalaxyMapTlkLookup? Find(MELocalization locale, int stringRef)
-        => _index.GetValueOrDefault((locale, stringRef));
+        => _preview.GetValueOrDefault((locale, stringRef)) ?? _index.GetValueOrDefault((locale, stringRef));
+
+    internal string? MapName(MELocalization locale, int id) =>
+        id > 0 && Find(locale, id) is { IsModuleSource: true, Text: var text } &&
+        !string.IsNullOrWhiteSpace(text) ? text : null;
+
+    internal IReadOnlyList<TlkExportTarget> Targets(GalaxyMapModule? module)
+        => module is null ? [] : _mounted.Where(item => item.Editable).Select(item => item.Target)
+            .Where(target => TlkPackageWriter.IsWritableTarget(module, target)).ToArray();
+
+    internal static TlkExportTarget? Counterpart(TlkExportTarget target, IReadOnlyList<TlkExportTarget> targets)
+    {
+        var otherPath = PairedPath(target.ExportPath);
+        var matches = targets.Where(item => item.PackagePath == target.PackagePath && item.Locale == target.Locale &&
+            string.Equals(item.ExportPath, otherPath, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    private static string PairedPath(string path) =>
+        path.EndsWith("_M", StringComparison.OrdinalIgnoreCase) ? path[..^2] : path + "_M";
+
+    internal TlkAppendPlan? PlanAppend(TlkExportTarget selected, IReadOnlyList<TlkExportTarget> writable)
+    {
+        // Foo_GlobalTlk, Foo_GlobalTlk_FR and Foo_GlobalTlk_FE belong together.
+        // Other talk tables in the same DLC may have completely different IDs.
+        static string Family(TlkExportTarget target)
+        {
+            var name = Path.GetFileNameWithoutExtension(target.PackagePath);
+            return name.EndsWith("GlobalTlk", StringComparison.OrdinalIgnoreCase)
+                ? name : name[..name.LastIndexOf('_')];
+        }
+
+        var family = Family(selected);
+        var otherPath = PairedPath(selected.ExportPath);
+        var targets = writable.Where(t =>
+            t.ModuleTag.Equals(selected.ModuleTag, StringComparison.OrdinalIgnoreCase) &&
+            Family(t).Equals(family, StringComparison.OrdinalIgnoreCase) &&
+            (t.ExportPath.Equals(selected.ExportPath, StringComparison.OrdinalIgnoreCase) ||
+             t.ExportPath.Equals(otherPath, StringComparison.OrdinalIgnoreCase))).ToArray();
+
+        // Count unused positive slots, staged additions and both genders even if
+        // the user only wants to write one. Never reuse an existing translation.
+        var last = _mounted.Where(source => targets.Contains(source.Target))
+            .SelectMany(source => source.Strings.Keys)
+            .Concat(_staged.Keys.Where(key => targets.Contains(key.Target)).Select(key => key.Id))
+            .Append(0).Max();
+        return last == int.MaxValue ? null : new TlkAppendPlan(last + 1, targets);
+    }
+
+    internal string? OriginalText(TlkExportTarget target, int id)
+        => _mounted.Single(source => source.Target == target).Strings.GetValueOrDefault(id);
+
+    internal string? Text(TlkExportTarget target, int id)
+        => _staged.GetValueOrDefault((target, id)) ?? OriginalText(target, id);
+
+    internal IEnumerable<int> StringRefs(TlkExportTarget target)
+        => _mounted.Single(source => source.Target == target).Strings.Keys
+            .Concat(_staged.Keys.Where(key => key.Target == target).Select(key => key.Id))
+            .Where(id => id > 0).Distinct().Order();
+
+    internal bool IsStaged(TlkExportTarget target, int id) => _staged.ContainsKey((target, id));
+
+    internal void SetStagedTexts(IReadOnlyCollection<TlkTextEdit> changes)
+    {
+        if (_staged.Count == changes.Count && changes.All(edit =>
+                _staged.GetValueOrDefault((edit.Target, edit.StringRef)) == edit.Text)) return;
+        _staged = changes.ToDictionary(edit => (edit.Target, edit.StringRef), edit => edit.Text);
+        RebuildPreview();
+    }
+
+    private void RebuildPreview()
+    {
+        _preview.Clear();
+        foreach (var (target, id) in _staged.Keys)
+        {
+            // Use the same winner order as the on-disk index. An edit to the
+            // lower instance must not hide a later module's unchanged text.
+            foreach (var source in _mounted)
+            {
+                if (source.IsVariant || source.Target.Locale != target.Locale) continue;
+                if (_staged.TryGetValue((source.Target, id), out var text))
+                {
+                    _preview[(target.Locale, id)] = new(target.Locale, id, text, source.Target.PackagePath,
+                        source.Target.ExportIndex, source.Target.ExportPath, source.Priority, source.Override,
+                        IsStaged: true, IsModuleSource: true);
+                    break;
+                }
+                if (source.Strings.GetValueOrDefault(id) is not null) break;
+            }
+        }
+    }
 
     private void Publish(
         IReadOnlyList<LoadedTlkSource> loaded,
         IReadOnlyList<string> diagnostics)
     {
         var result = new Dictionary<(MELocalization, int), GalaxyMapTlkLookup>();
-        AddInPriorityOrder(loaded.Where(item => item.IsModuleSource)
-            .OrderByDescending(item => item.Priority)
+        var mounted = loaded.Where(item => item.IsModuleSource)
+            .OrderBy(item => item.Export!.IsVariant)
+            .ThenByDescending(item => item.Priority)
             .ThenByDescending(item => item.TalkFile.FilePath, StringComparer.OrdinalIgnoreCase)
-            .ThenByDescending(item => item.TalkFile.UIndex));
+            .ThenByDescending(item => item.TalkFile.UIndex).ToArray();
+        _mounted = mounted.Where(item => item.Export is not null).Select(item => item.Export!).ToArray();
+        AddInPriorityOrder(mounted.Where(item => !item.Export!.IsVariant));
         AddInPriorityOrder(loaded.Where(item => !item.IsModuleSource && item.TalkFile.IsLE1OverrideTLK)
             .OrderByDescending(item => item.Priority));
         AddInPriorityOrder(loaded.Where(item => !item.IsModuleSource && !item.TalkFile.IsLE1OverrideTLK)
             .OrderByDescending(item => item.Priority));
         _index = new ReadOnlyDictionary<(MELocalization, int), GalaxyMapTlkLookup>(result);
+        RebuildPreview();
         _diagnostics = diagnostics.ToArray();
-        AvailableLocales = loaded.Select(item => item.Locale).ToHashSet();
+        AvailableLocales = loaded.Where(item => item.Export?.IsVariant != true).Select(item => item.Locale).ToHashSet();
         return;
 
         void AddInPriorityOrder(IEnumerable<LoadedTlkSource> sources)
@@ -145,6 +257,7 @@ public sealed class GalaxyMapTlkService
                 var talkFile = source.TalkFile;
                 foreach (var stringRef in talkFile.StringRefs)
                 {
+                    if (stringRef.Flags != 1) continue;
                     var key = (source.Locale, stringRef.StringID);
                     result.TryAdd(key, new GalaxyMapTlkLookup(
                         source.Locale,
@@ -154,7 +267,8 @@ public sealed class GalaxyMapTlkService
                         talkFile.UIndex,
                         talkFile.Name,
                         source.Priority,
-                        talkFile.IsLE1OverrideTLK));
+                        talkFile.IsLE1OverrideTLK,
+                        IsModuleSource: source.IsModuleSource));
                 }
             }
         }
@@ -165,10 +279,7 @@ public sealed class GalaxyMapTlkService
         ICollection<LoadedTlkSource> loaded,
         ICollection<string> diagnostics)
     {
-        foreach (var module in modules
-                     .Where(module => module.IsPccBacked && !string.IsNullOrWhiteSpace(module.FolderPath))
-                     .OrderBy(module => module.LoadOrder)
-                     .ThenBy(module => module.Tag, StringComparer.OrdinalIgnoreCase))
+        foreach (var module in modules)
         {
             string[] packagePaths;
             try
@@ -189,9 +300,13 @@ public sealed class GalaxyMapTlkService
             {
                 try
                 {
+                    var fingerprint = GalaxyMapPackageFingerprint.Capture(packagePath);
                     using var package = MEPackageHandler.OpenLE1Package(packagePath, forceLoadFromDisk: true);
+                    if (package.Game != MEGame.LE1)
+                        throw new GalaxyMapLoadException("Expected an LE1 package.");
+                    var packageSources = new List<LoadedTlkSource>();
                     var exports = package.Exports
-                        .Where(export => string.Equals(export.ClassName, TalkFileClassName, StringComparison.Ordinal))
+                        .Where(export => !export.IsDefaultObject && string.Equals(export.ClassName, TalkFileClassName, StringComparison.Ordinal))
                         .OrderBy(export => export.UIndex)
                         .ToArray();
                     if (exports.Length == 0)
@@ -203,7 +318,8 @@ public sealed class GalaxyMapTlkService
                     foreach (var export in exports)
                     {
                         var talkFile = new ME1TalkFile(export);
-                        var locale = ResolvePackageLocale(packagePath, talkFile.Localization);
+                        var variant = VariantLocale(packagePath);
+                        var locale = variant ?? ResolvePackageLocale(packagePath, talkFile.Localization);
                         if (locale is null)
                         {
                             diagnostics.Add(
@@ -211,8 +327,26 @@ public sealed class GalaxyMapTlkService
                                 $"an unsupported/unknown locale suffix: {packagePath}");
                             continue;
                         }
-                        loaded.Add(new LoadedTlkSource(talkFile, locale.Value, module.LoadOrder, IsModuleSource: true));
+                        var target = new TlkExportTarget(module.Tag, packagePath, fingerprint, locale.Value,
+                            export.UIndex, export.InstancedFullPath);
+                        var entries = new Dictionary<int, string?>();
+                        string? issue = null;
+                        foreach (var entry in talkFile.StringRefs)
+                        {
+                            if (TlkPackageWriter.IsPadding(entry)) continue;
+                            if (!TlkPackageWriter.IsSupported(entry))
+                                issue ??= $"unsupported or unreadable StrRef {entry.StringID}";
+                            if (!entries.TryAdd(entry.StringID, entry.Data)) issue ??= "duplicate StrRefs";
+                        }
+                        if (issue is not null)
+                            diagnostics.Add($"{target} has {issue} and cannot be edited.");
+                        var details = new MountedExport(target, module.LoadOrder, talkFile.IsLE1OverrideTLK,
+                            entries, issue is null, variant is not null);
+                        packageSources.Add(new LoadedTlkSource(talkFile, locale.Value, module.LoadOrder, true, details));
                     }
+                    if (GalaxyMapPackageFingerprint.Capture(packagePath) != fingerprint)
+                        throw new GalaxyMapLoadException("The GlobalTlk package changed while loading.");
+                    foreach (var source in packageSources) loaded.Add(source);
                 }
                 catch (Exception exception)
                 {
@@ -222,6 +356,25 @@ public sealed class GalaxyMapTlkService
                 }
             }
         }
+    }
+
+    // Some DLCs ship additional language packages alongside the normal ones.
+    // Expose them as distinct edit targets without changing the map's lookup order.
+    internal static MELocalization? VariantLocale(string packagePath)
+    {
+        var name = Path.GetFileNameWithoutExtension(packagePath);
+        var marker = name.LastIndexOf("GlobalTlk_", StringComparison.OrdinalIgnoreCase);
+        if (marker < 0) return null;
+        return name[(marker + "GlobalTlk_".Length)..].ToUpperInvariant() switch
+        {
+            "FE" => MELocalization.FRA,
+            "GE" => MELocalization.DEU,
+            "IE" => MELocalization.ITA,
+            "PLPC" => MELocalization.POL,
+            "RA" => MELocalization.RUS,
+            "JPN" => MELocalization.JPN,
+            _ => null
+        };
     }
 
     /// <summary>
@@ -325,5 +478,9 @@ public sealed class GalaxyMapTlkService
         ME1TalkFile TalkFile,
         MELocalization Locale,
         int Priority,
-        bool IsModuleSource);
+        bool IsModuleSource,
+        MountedExport? Export = null);
+
+    private sealed record MountedExport(TlkExportTarget Target, int Priority, bool Override,
+        IReadOnlyDictionary<int, string?> Strings, bool Editable, bool IsVariant);
 }

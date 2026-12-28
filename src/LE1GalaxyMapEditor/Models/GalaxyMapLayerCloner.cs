@@ -13,11 +13,8 @@ public static class GalaxyMapLayerCloner
 
         foreach (var schema in source.Schemas.Values)
         {
-            clone.SetSchema(new CsvTableSchema(
-                schema.Table,
-                schema.Headers,
-                schema.DefaultCellTypes,
-                schema.SourceIdentity));
+            // A schema is immutable. A commit replaces it in the owning layer.
+            clone.SetSchema(schema);
         }
 
         foreach (var table in Enum.GetValues<GalaxyMapTable>())

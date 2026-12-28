@@ -18,7 +18,7 @@ public sealed class PlanetDesignerSession
 
     public GalaxyMapRowKey Key { get; }
     public string ModuleTag { get; private set; }
-    public string DisplayName { get; }
+    public string DisplayName { get; internal set; }
     public PlanetAppearance Original { get; private set; }
     public PlanetAppearance Draft { get; }
     public bool IsNewPlanet { get; private set; }
@@ -109,8 +109,8 @@ public sealed class PlanetDesignerWorkflow(EditorSession session, EditSessionSer
         }
 
         var replacement = layer.Find(designer.Key) is Planet physical
-            ? (Planet)GalaxyMapRowCloner.Clone(physical)
-            : (Planet)GalaxyMapRowCloner.CloneForOverride(sourcePlanet, layer.Module);
+            ? GalaxyMapRowCloner.Clone(physical)
+            : GalaxyMapRowCloner.CloneForOverride(sourcePlanet, layer.Module);
         foreach (var column in changedColumns)
         {
             replacement.SetExtraField(column, designer.Draft[column]);

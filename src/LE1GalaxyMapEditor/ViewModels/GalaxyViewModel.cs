@@ -12,16 +12,12 @@ public sealed class GalaxyViewModel : MapViewModelBase
         Action<HierarchyNodeViewModel> select,
         Action<HierarchyNodeViewModel> enterCluster,
         bool isAddingRelay,
-        ImageSource? backgroundTexture)
+        ImageSource? backgroundTexture) : base(select)
     {
         Clusters = clusters;
         Relays = relays;
         IsAddingRelay = isAddingRelay;
         BackgroundTexture = backgroundTexture;
-        SelectCommand = new RelayCommand<HierarchyNodeViewModel>(node =>
-        {
-            if (node is not null) select(node);
-        });
         EnterClusterCommand = new RelayCommand<HierarchyNodeViewModel>(node =>
         {
             if (node is not null) enterCluster(node);
@@ -33,6 +29,6 @@ public sealed class GalaxyViewModel : MapViewModelBase
     public ImageSource? BackgroundTexture { get; }
     public int ResolvedRelayCount => Relays.Count(relay => relay.IsResolved);
     public bool IsAddingRelay { get; }
-    public RelayCommand<HierarchyNodeViewModel> SelectCommand { get; }
+    public override string Summary => $"{CountLabel(Clusters.Count, "cluster")}   ·   {CountLabel(ResolvedRelayCount, "relay")}";
     public RelayCommand<HierarchyNodeViewModel> EnterClusterCommand { get; }
 }

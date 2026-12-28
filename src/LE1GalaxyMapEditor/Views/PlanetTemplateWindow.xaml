@@ -1,11 +1,15 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.PlanetTemplateWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.PlanetTemplateWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Save Planet template" Width="450" Height="330" ResizeMode="NoResize"
+        Title="Save Planet template" Width="460" SizeToContent="Height" ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner" Background="{StaticResource AppBackgroundBrush}" Foreground="{StaticResource TextBrush}">
     <Grid Margin="18">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <TextBlock Text="Save the current visual parameters as a reusable template. The Shader name is intentionally excluded." TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"/>
+        <StackPanel>
+            <TextBlock Text="Save template" FontFamily="{StaticResource HeaderFont}" Foreground="{StaticResource AccentBrush}" FontSize="13"/>
+            <TextBlock Text="The template saves this appearance and leaves out the shader name." Margin="0,8,0,0"
+                       TextWrapping="Wrap" Foreground="{StaticResource MutedTextBrush}"/>
+        </StackPanel>
         <StackPanel Grid.Row="1" Margin="0,14,0,0">
             <TextBlock Text="Template name"/>
             <TextBox x:Name="NameBox" Padding="7,5" Margin="0,4,0,0"/>
