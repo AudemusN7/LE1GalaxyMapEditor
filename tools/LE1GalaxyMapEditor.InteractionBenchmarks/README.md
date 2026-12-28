@@ -18,4 +18,4 @@ dotnet run --project tools/LE1GalaxyMapEditor.InteractionBenchmarks -c Release -
 
 This times a map background with a cold and warm cache, then loads all vanilla planet textures. It compares BGRA decoding with reading the original mip chains. Allocations cover the whole process. Timings exclude GPU uploads.
 
-Compare runs on the same machine. The [tests](../../docs/dev/TESTING.md) check behaviour and call counts separately.
+Compare runs on the same machine. The [tests](../../tests/LE1GalaxyMapEditor.Tests) check behaviour and call counts separately.
