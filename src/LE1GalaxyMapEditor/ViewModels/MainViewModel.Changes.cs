@@ -77,12 +77,7 @@ public sealed partial class MainViewModel
         StatusMessage = "Discarded all uncommitted changes.";
     }
 
-    /// <summary>
-    /// Abandons process-local edit state when the application is committed to
-    /// shutting down. This deliberately does not publish, recompose, validate, or
-    /// rebuild presentation state: the remaining in-memory workspace is not safe to
-    /// continue editing and is about to be released with the window.
-    /// </summary>
+    /// <summary>Discards edits on exit without refreshing the workspace. Do not resume editing afterwards.</summary>
     public void AbandonPendingChangesForShutdown()
     {
         _validation.Cancel();
@@ -99,8 +94,7 @@ public sealed partial class MainViewModel
             return false;
         }
 
-        // With no staged data at risk, Refresh follows workspace.json as the
-        // authority and may intentionally unmount an externally removed entry.
+        // With no pending edits, Refresh can drop mounts removed from workspace.json.
         var restoredCleanly = ReloadRememberedWorkspace(
             requireCurrentlyMountedModules: protectLiveEdits);
         if (restoredCleanly)

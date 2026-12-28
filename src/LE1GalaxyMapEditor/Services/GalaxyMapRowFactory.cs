@@ -4,11 +4,7 @@ using LE1GalaxyMapEditor.Workflows.Editing;
 
 namespace LE1GalaxyMapEditor.Services;
 
-/// <summary>
-/// Creates new physical rows in the writable active module. This is deliberately
-/// separate from copy-on-write overrides: every ID allocated here must be unused
-/// and inside the module's reservation for its table.
-/// </summary>
+/// <summary>Allocates unused row IDs within the active module’s reserved range.</summary>
 public sealed class GalaxyMapRowFactory
 {
     private readonly GalaxyMapWorkspace _workspace;

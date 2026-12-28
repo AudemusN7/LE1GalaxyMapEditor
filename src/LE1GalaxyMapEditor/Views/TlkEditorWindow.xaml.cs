@@ -159,8 +159,7 @@ internal partial class TlkEditorWindow : Window
 
     private void Both_Click(object sender, RoutedEventArgs e)
     {
-        // Rechecking a divergent pair can intentionally copy this line to the other export.
-        // Merely browsing with pairing enabled must never create a draft.
+        // Only an explicit checkbox change should copy differing text. Browsing must leave both exports untouched.
         _syncRequested = UpdateBoth && _original is not null && _original != _paired;
         UpdateDestinations();
         UpdateDraft();

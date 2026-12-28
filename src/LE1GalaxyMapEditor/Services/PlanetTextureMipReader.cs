@@ -29,7 +29,7 @@ internal static class PlanetTextureMipReader
     }
 
     // Other formats, missing external levels and nonstandard mod chains
-    // deliberately use LEC's single-level BGRA decoder instead.
+    // use LEC's single-level BGRA decoder instead.
     private static PlanetMipChain? Read(Texture2D texture)
     {
         var format = texture.TextureFormat switch

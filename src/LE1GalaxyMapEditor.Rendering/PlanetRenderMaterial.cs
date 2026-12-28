@@ -2,10 +2,7 @@ using System.Numerics;
 
 namespace LE1GalaxyMapEditor.Rendering;
 
-/// <summary>
-/// Renderer-facing material data. This deliberately uses framework types so
-/// SharpDX remains an implementation detail of the rendering project.
-/// </summary>
+/// <summary>Material parameters use .NET types to keep SharpDX inside the renderer.</summary>
 public sealed class PlanetRenderMaterial
 {
     public const string CoronaReference = "BIOA_GXM10_T.GXM_CoronaGradient";

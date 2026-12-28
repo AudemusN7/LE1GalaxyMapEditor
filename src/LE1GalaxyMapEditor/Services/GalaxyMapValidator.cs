@@ -3,11 +3,7 @@ using LE1GalaxyMapEditor.Models;
 
 namespace LE1GalaxyMapEditor.Services;
 
-/// <summary>
-/// Validates both the physical module layers and their composed, effective galaxy map.
-/// Layer checks catch unsafe CSV/range collisions; document checks deliberately run only
-/// after composition so DLC rows may reference BASEGAME or lower mounted modules.
-/// </summary>
+/// <summary>Check references after composition so DLC rows can refer to lower layers.</summary>
 public sealed class GalaxyMapValidator
 {
     private static readonly (string Conditional, string Function, string Parameter)[] AvailabilityColumns =

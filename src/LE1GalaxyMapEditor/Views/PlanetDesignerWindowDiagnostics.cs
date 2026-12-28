@@ -2,11 +2,7 @@ using System.Threading;
 
 namespace LE1GalaxyMapEditor.Views;
 
-/// <summary>
-/// Read-only counters for observing the Planet Designer preview lifecycle.
-/// The counters deliberately describe activity without imposing performance
-/// thresholds or changing when the window schedules and renders frames.
-/// </summary>
+/// <summary>Tracks Planet Designer preview activity.</summary>
 public sealed class PlanetDesignerWindowDiagnostics
 {
     private long _previewRequests;

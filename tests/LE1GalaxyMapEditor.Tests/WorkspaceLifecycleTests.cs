@@ -9,9 +9,7 @@ using LE1GalaxyMapEditor.Workflows.Ports;
 
 namespace LE1GalaxyMapEditor.Tests;
 
-/// <summary>
-/// Workspace startup, refresh, discard and shutdown lifecycle contracts.
-/// </summary>
+/// <summary>Tests workspace startup, refresh, discard and shutdown.</summary>
 internal static class WorkspaceLifecycleTests
 {
     public static void Register(Action<string, Action> run)

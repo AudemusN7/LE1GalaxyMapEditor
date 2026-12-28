@@ -1,10 +1,6 @@
 namespace LE1GalaxyMapEditor.Models;
 
-/// <summary>
-/// Composes BASEGAME plus ordered module layers. A later row with the same table
-/// and Row ID intentionally mounts above the earlier row; the source rows remain
-/// present in their layers and read-only BASEGAME is never modified.
-/// </summary>
+/// <summary>For each table and row ID, the last mounted module wins. Source rows stay intact.</summary>
 public sealed class GalaxyMapWorkspace
 {
     private readonly List<GalaxyMapLayer> _moduleLayers = [];
@@ -42,11 +38,7 @@ public sealed class GalaxyMapWorkspace
         : _moduleLayers.FirstOrDefault(layer => ReferenceEquals(layer.Module, ActiveModule));
     public GalaxyMapDocument EffectiveDocument { get; private set; }
 
-    /// <summary>
-    /// Monotonically identifies successful effective-document compositions. This is
-    /// deliberately separate from the editor-session revision: a session change can
-    /// be presentation-only, and this counter makes repeated composition observable.
-    /// </summary>
+    /// <summary>Counts successful map rebuilds. Display changes leave this count alone.</summary>
     public long CompositionRevision { get; private set; }
 
     public void Mount(GalaxyMapLayer layer) => Mount(layer, recompose: true);

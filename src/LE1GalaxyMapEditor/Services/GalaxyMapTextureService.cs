@@ -287,8 +287,7 @@ public sealed class GalaxyMapTextureService
                 BitmapCreateOptions.PreservePixelFormat,
                 BitmapCacheOption.OnLoad);
 
-            // Bgr32 deliberately has no alpha channel. WPF retains the original
-            // hidden RGB bytes while treating every pixel as fully opaque.
+            // Bgr32 ignores alpha and preserves RGB even in transparent pixels.
             var texture = new FormatConvertedBitmap(decoded, PixelFormats.Bgr32, null, 0);
             texture.Freeze();
             decodeClock.Stop();
