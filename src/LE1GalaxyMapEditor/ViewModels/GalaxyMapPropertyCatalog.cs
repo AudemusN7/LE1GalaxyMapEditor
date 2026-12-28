@@ -9,11 +9,7 @@ public sealed record GalaxyMapPropertyMetadata(string DisplayName, string Descri
     public Func<string, GalaxyMapStrRefPresentation>? ResolveStrRef { get; init; }
 }
 
-/// <summary>
-/// Human-facing knowledge about the raw 2DA columns. This deliberately keeps
-/// confidence in the wording so observed vanilla patterns are not presented as
-/// reverse-engineered fact.
-/// </summary>
+/// <summary>2DA column labels and tooltips. Mark guesses based on base game data as such.</summary>
 public static class GalaxyMapPropertyCatalog
 {
     public static GalaxyMapPropertyMetadata Get(GalaxyMapTable table, string column)

@@ -30,10 +30,7 @@ public sealed record CommitPreview(
     private static string Plural(int count, string singular, string plural) => count == 1 ? singular : plural;
 }
 
-/// <summary>
-/// Produces a read-only, semantic description of the staged data consumed by Commit.
-/// CSV values use the writer's token boundary so the preview matches disk output.
-/// </summary>
+/// <summary>Previews staged changes using the same CSV formatting as Commit.</summary>
 public sealed class CommitPreviewBuilder(
     GalaxyMapModuleManifestStore? manifestStore = null,
     CsvGalaxyMapLoader? loader = null,

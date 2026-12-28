@@ -340,10 +340,7 @@ public sealed class EditSessionService
                 }
                 else if (metadataDirty && layer.Module.IsReadOnly)
                 {
-                    // Legacy read-only mounts intentionally have no module.json. Their
-                    // editable presentation metadata is authoritative in workspace.json,
-                    // so the caller must supply that durable boundary before its staged
-                    // flag can clear.
+                    // Read-only mounts have no module.json. Save their metadata in workspace.json before clearing the dirty flag.
                     if (persistWorkspace is null)
                     {
                         throw new InvalidOperationException(

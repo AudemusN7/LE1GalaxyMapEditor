@@ -311,7 +311,7 @@ internal static partial class Program
         });
     }
 
-    private static void DlcPccDiscoveryAndProfiles()
+    private static void DlcPccProfileDiscovery()
     {
         WithTemporaryDirectory(folder =>
         {

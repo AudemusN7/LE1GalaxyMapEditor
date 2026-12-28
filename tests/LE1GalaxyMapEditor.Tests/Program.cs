@@ -53,7 +53,7 @@ internal static partial class Program
         Pcc("LEC blank PCC template", LecBlankPccTemplate);
         if (HasVanillaTexturePackage()) Pcc("Vanilla PCC planet texture extraction", VanillaPccPlanetTextureExtraction);
         Pcc("Transactional PCC table commit", TransactionalPccTableCommit);
-        Integration("DLC PCC discovery and profile persistence", DlcPccDiscoveryAndProfiles);
+        Integration("DLC PCC discovery and profile persistence", DlcPccProfileDiscovery);
         Integration("Profile workspace PCC relink and forget", ProfileWorkspacePccRelink);
         Integration("LE1 TLK cache diagnostics and StrRef schema", TlkCacheDiagnosticsAndStrRefSchema);
         Fast("Invariant numeric parsing", InvariantNumericParsing);

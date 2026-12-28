@@ -1,9 +1,6 @@
 namespace LE1GalaxyMapEditor.Models;
 
-/// <summary>
-/// Creates a detached data copy of a physical or effective row. Derived
-/// relationship properties are deliberately omitted and rebuilt after composition.
-/// </summary>
+/// <summary>Copies a row without its links. Composition rebuilds them.</summary>
 public static class GalaxyMapRowCloner
 {
     public static T Clone<T>(T source) where T : GalaxyMapRow

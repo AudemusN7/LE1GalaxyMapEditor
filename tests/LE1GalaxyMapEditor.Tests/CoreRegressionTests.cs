@@ -7,9 +7,7 @@ using LE1GalaxyMapEditor.ViewModels;
 
 namespace LE1GalaxyMapEditor.Tests;
 
-/// <summary>
-/// Core composition, validation, snapshot and loading contracts.
-/// </summary>
+/// <summary>Tests map composition, validation, snapshots and loading.</summary>
 internal static class CoreRegressionTests
 {
     public static void Register(Action<string, Action> fast)
@@ -43,8 +41,7 @@ internal static class CoreRegressionTests
         zetaRow.NameText = "Zeta override";
         zetaLayer.Upsert(zetaRow);
 
-        // Deliberately mount in reverse tag order. Equal-priority ties are resolved by tag,
-        // not caller enumeration order, and the lexically later layer mounts on top.
+        // Reverse the input order to check that the later tag wins a priority tie.
         var workspace = new GalaxyMapWorkspace(baseLayer, [zetaLayer, alphaLayer]);
         var firstEffective = workspace.EffectiveDocument.ClustersByRowId[1];
         Equal("Zeta override", firstEffective.NameText, "equal-priority winner");

@@ -67,10 +67,7 @@ public readonly record struct RowIdRange
     public override string ToString() => $"{Start}-{End}";
 }
 
-/// <summary>
-/// Per-table reservations for rows created by a module. PlotPlanet deliberately
-/// uses the Planet reservation because both records must share a row ID.
-/// </summary>
+/// <summary>PlotPlanet shares the Planet ID range because the paired rows need the same ID.</summary>
 public sealed record ModuleIdReservations(
     RowIdRange? Cluster = null,
     RowIdRange? System = null,

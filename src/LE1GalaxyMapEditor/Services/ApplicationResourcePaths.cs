@@ -2,11 +2,7 @@ using System.IO;
 
 namespace LE1GalaxyMapEditor.Services;
 
-/// <summary>
-/// Defines the deployable resource folders which live beside the application.
-/// Keeping this contract in one place prevents loaders from silently falling
-/// back to source-tree files which will not exist in a published build.
-/// </summary>
+/// <summary>Resource folders installed beside the executable.</summary>
 public static class ApplicationResourcePaths
 {
     public static string ResourceRoot { get; } =

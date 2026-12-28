@@ -178,9 +178,7 @@ public sealed class WorkspaceWorkflowService
             _isRestoring = false;
         }
 
-        // Acceptance is intentionally outside the preparation catch. Once edit state
-        // is cleared and the session is swapped, an observer exception must propagate;
-        // it must never be misreported as a rejected, state-preserving reload.
+        // After the session swap, observer errors must propagate. The previous session is already gone.
         var acceptedCandidate = candidate
             ?? throw new InvalidOperationException("A remembered workspace candidate was not prepared.");
         AcceptRestorationDiagnostics(diagnostics, missingModules);
@@ -212,9 +210,7 @@ public sealed class WorkspaceWorkflowService
             return WorkflowResult.Failure(exception.Message);
         }
 
-        // Only a fully loaded reference source supersedes remembered-workspace
-        // diagnostics. Session acceptance is outside the loader-failure catch so an
-        // observer failure cannot be misreported as preserving the previous source.
+        // Clear workspace diagnostics only after loading succeeds. Observer errors must propagate separately.
         _startupDiagnostics.Clear();
         _missingRememberedModules.Clear();
         _session.AttachReferenceDocument(document);
