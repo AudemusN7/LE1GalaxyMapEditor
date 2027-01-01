@@ -1,14 +1,14 @@
 # Changelog
 
-## 2.0
+## 2.0 — 1 January 2027
 
-- Redesigned the editor around LE1’s in-game galaxy map. You can pan and zoom across an animated Milky Way and see planet surfaces in system view.
+- Rebuilt the map around LE1’s in-game look, with an animated Milky Way, smoother navigation and visible planet surfaces in system view.
 - Planet Designer now uses LE1’s meshes and shaders. Compare designs side by side, rotate the globe or randomise individual material groups.
-- Edit TLK strings directly in your DLC and add new ones across all languages in one go.
-- Choose a planet’s preview image from a gallery of vanilla and DLC artwork.
-- Search across all six 2DAs and jump between a map object and its row.
-- Added visibility and interaction presets. The editor now remembers your map and preview settings.
-- The editor ships as a single EXE.
+- Edit TLK strings directly in your DLC and add new strings across all languages at once.
+- Browse vanilla and DLC preview images by thumbnail instead of memorising ImageIndex numbers.
+- Search all six 2DAs and jump between a row and its location on the map.
+- Added visibility and interaction presets. Map and preview settings now carry over between sessions.
+- The editor now ships as a single EXE.
 - Miscellaneous bug fixes and performance improvements.
 
 ## 1.4.0 — 27 August 2026
