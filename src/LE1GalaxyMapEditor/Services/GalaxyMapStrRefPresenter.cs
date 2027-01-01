@@ -40,7 +40,7 @@ public static class GalaxyMapStrRefPresenter
             ? new("String not found", $"No selected {locale} TLK contains StrRef {stringRef}.",
                 $"Locale: {locale}")
             : new(
-                $"{lookup.Locale} · StrRef {lookup.StringRef}",
+                $"{lookup.Locale} · StrRef {lookup.StringRef}" + (lookup.IsStaged ? "  ·  Staged" : ""),
                 lookup.Text,
                 $"Source: {Path.GetFileName(lookup.SourcePackage)} · {lookup.SourceExportName} " +
                 $"(export {lookup.SourceExportUIndex})");

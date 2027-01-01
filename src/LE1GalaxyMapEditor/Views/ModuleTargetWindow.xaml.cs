@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using LE1GalaxyMapEditor.Models;
 using LE1GalaxyMapEditor.Infrastructure;
@@ -11,6 +12,8 @@ public partial class ModuleTargetWindow : Window
     {
         InitializeComponent();
         DarkTitleBar.Apply(this);
+        UseModule.IsEnabled = false;
+        ModuleList.SelectionChanged += (_, _) => UseModule.IsEnabled = ModuleList.SelectedItem is GalaxyMapModule;
         ModuleList.ItemsSource = modules;
         ModuleList.SelectedItem = preferred is not null && modules.Contains(preferred)
             ? preferred
@@ -31,5 +34,9 @@ public partial class ModuleTargetWindow : Window
     }
 
     private void ModuleList_OnMouseDoubleClick(object sender, MouseButtonEventArgs e)
-        => AcceptButton_OnClick(sender, e);
+    {
+        if (e.ChangedButton == MouseButton.Left && e.OriginalSource is DependencyObject source &&
+            ItemsControl.ContainerFromElement(ModuleList, source) is ListBoxItem { IsSelected: true })
+            AcceptButton_OnClick(sender, e);
+    }
 }

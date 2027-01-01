@@ -15,9 +15,8 @@ public partial class HdrColorPickerWindow : Window
     {
         InitializeComponent();
         DarkTitleBar.Apply(this);
-        var intensity = Math.Max(initial.X, Math.Max(initial.Y, initial.Z));
-        IntensitySlider.Maximum = Math.Max(10, Math.Ceiling(intensity + 1));
-        SetFromVector(initial);
+        IntensitySlider.Maximum = Math.Max(10, Math.Ceiling(Intensity(initial) + 1));
+        SetFromVector(initial, initialize: true);
     }
 
     public Vector4? SelectedColor { get; private set; }
@@ -39,7 +38,7 @@ public partial class HdrColorPickerWindow : Window
 
     private void IntensityBox_OnTextChanged(object sender, TextChangedEventArgs eventArgs)
     {
-        if (_updating || !TryParse(IntensityBox, out var intensity)) return;
+        if (_updating || !ReadIntensity(out var intensity)) return;
         _updating = true;
         IntensitySlider.Value = Math.Clamp(intensity, (float)IntensitySlider.Minimum, (float)IntensitySlider.Maximum);
         _updating = false;
@@ -56,18 +55,12 @@ public partial class HdrColorPickerWindow : Window
         }
 
         ErrorText.Text = string.Empty;
-        var intensity = Math.Max(color.X, Math.Max(color.Y, color.Z));
-        var divisor = intensity > 0 ? intensity : 1;
-        _updating = true;
-        Wheel.SelectedColor = Color.FromRgb(ToByte(color.X / divisor), ToByte(color.Y / divisor), ToByte(color.Z / divisor));
-        IntensityBox.Text = Format(intensity);
-        IntensitySlider.Value = Math.Clamp(intensity, (float)IntensitySlider.Minimum, (float)IntensitySlider.Maximum);
-        _updating = false;
-        UpdatePreview(color);
+        SetFromVector(color);
     }
 
     private void Use_OnClick(object sender, RoutedEventArgs eventArgs)
     {
+        if (!ReadIntensity(out _)) return;
         if (!TryReadComponents(out var color))
         {
             ErrorText.Text = "Enter four finite RGBA values using a dot as the decimal separator.";
@@ -80,9 +73,14 @@ public partial class HdrColorPickerWindow : Window
 
     private void UpdateFromWheel()
     {
-        if (!TryParse(IntensityBox, out var intensity)) return;
+        if (!ReadIntensity(out var intensity)) return;
         var selected = Wheel.SelectedColor;
-        var alpha = TryParse(ABox, out var currentAlpha) ? currentAlpha : 0;
+        if (!TryParse(ABox, out var alpha))
+        {
+            ErrorText.Text = "Enter a valid alpha value.";
+            return;
+        }
+        ErrorText.Text = string.Empty;
         var color = new Vector4(
             selected.R / 255f * intensity,
             selected.G / 255f * intensity,
@@ -96,18 +94,31 @@ public partial class HdrColorPickerWindow : Window
         UpdatePreview(color);
     }
 
-    private void SetFromVector(Vector4 color)
+    private static float Intensity(Vector4 color) => Math.Max(color.X, Math.Max(color.Y, color.Z));
+
+    private bool ReadIntensity(out float value)
     {
-        var intensity = Math.Max(color.X, Math.Max(color.Y, color.Z));
+        if (TryParse(IntensityBox, out value)) return true;
+        ErrorText.Text = "Enter a finite intensity using a decimal point.";
+        return false;
+    }
+
+    private void SetFromVector(Vector4 color, bool initialize = false)
+    {
+        var intensity = Intensity(color);
         var divisor = intensity > 0 ? intensity : 1;
         _updating = true;
         Wheel.SelectedColor = Color.FromRgb(ToByte(color.X / divisor), ToByte(color.Y / divisor), ToByte(color.Z / divisor));
         IntensityBox.Text = Format(intensity);
         IntensitySlider.Value = Math.Clamp(intensity, (float)IntensitySlider.Minimum, (float)IntensitySlider.Maximum);
-        RBox.Text = Format(color.X);
-        GBox.Text = Format(color.Y);
-        BBox.Text = Format(color.Z);
-        ABox.Text = Format(color.W);
+        // Avoid rewriting the user's component text while they type.
+        if (initialize)
+        {
+            RBox.Text = Format(color.X);
+            GBox.Text = Format(color.Y);
+            BBox.Text = Format(color.Z);
+            ABox.Text = Format(color.W);
+        }
         _updating = false;
         UpdatePreview(color);
     }
@@ -123,8 +134,7 @@ public partial class HdrColorPickerWindow : Window
 
     private void UpdatePreview(Vector4 color)
     {
-        var maximum = Math.Max(color.X, Math.Max(color.Y, color.Z));
-        var divisor = maximum > 1 ? maximum : 1;
+        var divisor = Math.Max(1, Intensity(color));
         Preview.Background = new SolidColorBrush(Color.FromRgb(
             ToByte(color.X / divisor), ToByte(color.Y / divisor), ToByte(color.Z / divisor)));
         PreviewColorChanged?.Invoke(color);

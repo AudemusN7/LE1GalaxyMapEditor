@@ -3,13 +3,14 @@ using System.Collections.Specialized;
 using System.Windows;
 using System.Windows.Media;
 using LE1GalaxyMapEditor.Models;
+using static LE1GalaxyMapEditor.Controls.MapDrawing;
 
 namespace LE1GalaxyMapEditor.Controls;
 
 public sealed class RelayLayer : FrameworkElement
 {
-    private static readonly Pen GlowPen = CreatePen(Color.FromArgb(55, 255, 46, 66), 7);
-    private static readonly Pen LinePen = CreatePen(Color.FromRgb(235, 49, 69), 2);
+    private static readonly Pen ShadowPen = CreatePen(Color.FromArgb(153, 70, 2, 20), 5.4);
+    private static readonly Pen LinePen = CreatePen(Color.FromRgb(231, 20, 54), 3.4);
 
     public static readonly DependencyProperty ConnectionsProperty = DependencyProperty.Register(
         nameof(Connections), typeof(IEnumerable), typeof(RelayLayer),
@@ -61,21 +62,13 @@ public sealed class RelayLayer : FrameworkElement
             return;
         }
 
-        foreach (var relay in Connections.OfType<RelayConnection>().Where(relay => relay.IsResolved))
+        foreach (var item in Connections)
         {
+            if (item is not RelayConnection { IsResolved: true } relay) continue;
             var start = new Point(relay.StartCluster!.X * ActualWidth, relay.StartCluster.Y * ActualHeight);
             var end = new Point(relay.EndCluster!.X * ActualWidth, relay.EndCluster.Y * ActualHeight);
-            drawingContext.DrawLine(GlowPen, start, end);
+            drawingContext.DrawLine(ShadowPen, start, end);
             drawingContext.DrawLine(LinePen, start, end);
         }
-    }
-
-    private static Pen CreatePen(Color color, double thickness)
-    {
-        var brush = new SolidColorBrush(color);
-        brush.Freeze();
-        var pen = new Pen(brush, thickness);
-        pen.Freeze();
-        return pen;
     }
 }

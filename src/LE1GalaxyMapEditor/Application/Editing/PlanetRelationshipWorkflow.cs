@@ -23,7 +23,8 @@ public sealed class PlanetRelationshipWorkflow(EditorSession session, EditSessio
 
         session.Workspace.SetActiveModule(target);
         var layer = session.Workspace.ActiveLayer!;
-        var plot = GalaxyMapRowAuthoring.CreatePlotPlanetRow(layer, planet);
+        var source = layer.Find(planet.Key) as Planet ?? planet;
+        var plot = GalaxyMapRowAuthoring.CreatePlotPlanetRow(layer, source);
         return edits.ExecuteMutation(new EditMutationRequest(
             [plot.Key],
             [GalaxyMapTable.PlotPlanet],
@@ -56,12 +57,12 @@ public sealed class PlanetRelationshipWorkflow(EditorSession session, EditSessio
         {
             var planetOverride = layer.Find(planet.Key) is Planet existingPlanet
                 ? GalaxyMapRowCloner.Clone(existingPlanet)
-                : GalaxyMapRowCloner.CloneForOverride(planet, target) as Planet
-                  ?? throw new InvalidOperationException("The Planet override could not be created.");
-            planetOverride.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(planet.Key).Any(candidate =>
-                !string.Equals(candidate.Origin?.ModuleTag, target.Tag, StringComparison.OrdinalIgnoreCase)));
+                : GalaxyMapRowCloner.CloneForOverride(planet, target);
+            planetOverride.Origin = workspace.OriginFor(planet.Key, target);
 
             MapEntry map;
+            if (planetOverride.MapRowId != planet.MapRowId)
+                return WorkflowResult.Failure($"The planet in {target.Tag} has a different Map link. Select its row tab to configure the destination.");
             var mapIsShared = planet.LinkedMap is not null &&
                               session.Document?.Planets.Any(other =>
                                   other.RowId != planet.RowId && other.MapRowId == planet.MapRowId) == true;
@@ -69,10 +70,8 @@ public sealed class PlanetRelationshipWorkflow(EditorSession session, EditSessio
             {
                 map = layer.Find(linkedMap.Key) is MapEntry existingMap
                     ? GalaxyMapRowCloner.Clone(existingMap)
-                    : GalaxyMapRowCloner.CloneForOverride(linkedMap, target) as MapEntry
-                      ?? throw new InvalidOperationException("The Map override could not be created.");
-                map.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(linkedMap.Key).Any(candidate =>
-                    !string.Equals(candidate.Origin?.ModuleTag, target.Tag, StringComparison.OrdinalIgnoreCase)));
+                    : GalaxyMapRowCloner.CloneForOverride(linkedMap, target);
+                map.Origin = workspace.OriginFor(linkedMap.Key, target);
             }
             else
             {
@@ -141,6 +140,10 @@ public sealed class PlanetRelationshipWorkflow(EditorSession session, EditSessio
         var layer = workspace.ActiveLayer!;
         try
         {
+            if (layer.Find(planet.Key) is Planet { MapRowId: >= 0 } owner &&
+                workspace.EffectiveDocument.MapsByRowId.ContainsKey(owner.MapRowId))
+                return WorkflowResult.Failure($"Planet row {owner.RowId} in {target.Tag} already links to Map {owner.MapRowId}.");
+
             var mapId = new ModuleIdAllocator(workspace).NextAvailable(target, GalaxyMapTable.Map);
             var map = new MapEntry
             {
@@ -150,11 +153,11 @@ public sealed class PlanetRelationshipWorkflow(EditorSession session, EditSessio
             };
             GalaxyMapRowAuthoring.PrepareNewRow(layer, map);
 
-            var planetOverride = layer.Find(planet.Key) is null
-                ? GalaxyMapRowCloner.CloneForOverride(planet, target)
-                : GalaxyMapRowCloner.Clone(planet);
-            planetOverride.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(planet.Key).Count > 0);
-            ((Planet)planetOverride).MapRowId = mapId;
+            var planetOverride = layer.Find(planet.Key) is Planet existing
+                ? GalaxyMapRowCloner.Clone(existing)
+                : GalaxyMapRowCloner.CloneForOverride(planet, target);
+            planetOverride.Origin = workspace.OriginFor(planet.Key, target);
+            planetOverride.MapRowId = mapId;
             GalaxyMapRowAuthoring.EnsureSnapshot(planetOverride).MarkDirty("Map");
 
             return edits.ExecuteMutation(new EditMutationRequest(
@@ -217,11 +220,23 @@ public sealed class PlanetRelationshipWorkflow(EditorSession session, EditSessio
                 "The Map and editable Planet instance must belong to the same writable module before the link can be deleted safely.");
         }
 
+        if (planetLayer.Find(planet.Key) is Planet owner && owner.MapRowId != linked.RowId)
+            return WorkflowResult.Failure($"Planet row {owner.RowId} in {target.Tag} has a different Map link.");
+
+        var other = session.Workspace.Layers.SelectMany(layer => layer.Planets)
+            .FirstOrDefault(row => row.RowId != planet.RowId && row.MapRowId == linked.RowId);
+        if (other is not null)
+        {
+            return WorkflowResult.Failure(
+                $"Map row {linked.RowId} is also used by {other.DisplayName} (Planet row {other.RowId}). " +
+                "Choose No linked Map to unlink just this planet.");
+        }
+
         session.Workspace.SetActiveModule(planetLayer.Module);
-        var replacement = planetLayer.Find(planet.Key) is { } existing
-            ? GalaxyMapRowCloner.Clone((Planet)existing)
-            : GalaxyMapRowCloner.CloneForOverride(planet, planetLayer.Module) as Planet;
-        replacement!.MapRowId = -1;
+        var replacement = planetLayer.Find(planet.Key) is Planet existing
+            ? GalaxyMapRowCloner.Clone(existing)
+            : GalaxyMapRowCloner.CloneForOverride(planet, planetLayer.Module);
+        replacement.MapRowId = -1;
         GalaxyMapRowAuthoring.EnsureSnapshot(replacement).MarkDirty("Map");
         return edits.ExecuteMutation(new EditMutationRequest(
             [linked.Key, planet.Key],

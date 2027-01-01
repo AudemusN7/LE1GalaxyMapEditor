@@ -46,10 +46,10 @@ public sealed class GalaxyMapCsvWriter
         layer.SetSourceRowOrder(table, rows.Select(row => row.RowId));
         for (var index = 0; index < rows.Length; index++)
         {
-            rows[index].CsvSnapshot = new CsvRowSnapshot(
+            rows[index].CsvSnapshot = CsvRowSnapshot.FromParsedRow(
                 fileName,
                 sourceRowNumber: index + 2,
-                schema.Headers,
+                schema,
                 serializedRows[index]);
         }
     }

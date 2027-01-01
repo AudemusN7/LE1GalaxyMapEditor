@@ -1,14 +1,13 @@
 using System.Globalization;
 using System.Windows.Data;
 using System.Windows.Media;
+using LE1GalaxyMapEditor.Controls;
 using LE1GalaxyMapEditor.Models;
 
 namespace LE1GalaxyMapEditor.Converters;
 
 public static class ModuleColorPalette
 {
-    public static Color SelectionOrange { get; } = Color.FromRgb(0xF2, 0xA3, 0x3A);
-
     private static readonly IReadOnlyDictionary<ModuleColor, Color> Colors =
         new Dictionary<ModuleColor, Color>
         {
@@ -24,41 +23,19 @@ public static class ModuleColorPalette
         };
 
     private static readonly IReadOnlyDictionary<ModuleColor, SolidColorBrush> Brushes =
-        Colors.ToDictionary(pair => pair.Key, pair => Freeze(new SolidColorBrush(pair.Value)));
+        Colors.ToDictionary(pair => pair.Key, pair => MapDrawing.CreateBrush(pair.Value));
 
     public static Color GetColor(ModuleColor color)
         => Colors.GetValueOrDefault(color, Colors[ModuleColor.BaseGameBlue]);
 
     public static SolidColorBrush GetBrush(ModuleColor color)
         => Brushes.GetValueOrDefault(color, Brushes[ModuleColor.BaseGameBlue]);
-
-    public static SolidColorBrush CreateBrush(ModuleColor color, byte alpha)
-    {
-        var source = GetColor(color);
-        return Freeze(new SolidColorBrush(Color.FromArgb(alpha, source.R, source.G, source.B)));
-    }
-
-    private static SolidColorBrush Freeze(SolidColorBrush brush)
-    {
-        brush.Freeze();
-        return brush;
-    }
 }
 
 public sealed class ModuleColorBrushConverter : IValueConverter
 {
     public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
-    {
-        var color = value switch
-        {
-            ModuleColor moduleColor => moduleColor,
-            GalaxyMapRowOrigin origin => origin.Color,
-            GalaxyMapModule module => module.Color,
-            _ => ModuleColor.BaseGameBlue
-        };
-
-        return ModuleColorPalette.GetBrush(color);
-    }
+        => ModuleColorPalette.GetBrush(value is ModuleColor color ? color : ModuleColor.BaseGameBlue);
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => throw new NotSupportedException();

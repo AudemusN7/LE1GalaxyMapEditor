@@ -2,12 +2,11 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 using LE1GalaxyMapEditor.Controls;
 using LE1GalaxyMapEditor.Models;
+using LE1GalaxyMapEditor.Services;
 using LE1GalaxyMapEditor.ViewModels;
 using LE1GalaxyMapEditor.Views;
 using LE1GalaxyMapEditor.Infrastructure;
@@ -19,15 +18,37 @@ public partial class MainWindow : Window
     private PlanetDesignerWindow? _planetDesigner;
     private MainViewModel? _subscribedViewModel;
     private HierarchyNodeViewModel? _coordinateDragNode;
-    private bool _endingCoordinateDrag;
     private Point _coordinateDragStart;
     private Point _coordinateDragOffset;
     private bool _coordinateDragMoved;
 
-    public MainWindow()
+    private readonly EditorPreferencesStore _preferenceStore;
+    private readonly EditorPreferences _initialPreferences;
+    private DesignerPreferences _designerPreferences;
+
+    public MainWindow() : this(new EditorPreferencesStore()) { }
+
+    internal MainWindow(EditorPreferencesStore preferenceStore)
     {
+        _preferenceStore = preferenceStore;
+        _initialPreferences = preferenceStore.Load();
+        _designerPreferences = _initialPreferences.Designer;
         InitializeComponent();
+        Title += $" · {ApplicationInfo.Version}";
+        MapViewport.ShowRelays = _initialPreferences.Relays;
+        MapViewport.ShowLabels = _initialPreferences.Names;
+        MapViewport.ShowReticle = _initialPreferences.TargetingLines;
+        MapViewport.Animate = _initialPreferences.Animate;
+        Surfaces.IsChecked = _initialPreferences.Surfaces;
         DarkTitleBar.Apply(this);
+        Loaded += SurfaceModeChanged;
+        Surfaces.Checked += SurfaceModeChanged;
+        Surfaces.Unchecked += SurfaceModeChanged;
+        InspectorPane.TableRequested += ShowTable;
+        Finder.TableRequested += ShowTable;
+        var area = SystemParameters.WorkArea;
+        Width = Math.Min(Width, area.Width);
+        Height = Math.Min(Height, area.Height);
         DataContextChanged += MainWindow_OnDataContextChanged;
         MapSquare.PreviewMouseMove += OnMapSquarePreviewMouseMove;
         MapSquare.PreviewMouseLeftButtonDown += OnMapSquarePreviewMouseLeftButtonDown;
@@ -45,6 +66,13 @@ public partial class MainWindow : Window
     private void MainWindow_OnClosing(object? sender, CancelEventArgs eventArgs)
     {
         EndCoordinateDrag(cancel: true);
+        // WPF closes owned windows without raising their Closing event.
+        // Apply the draft before checking the shared commit history.
+        if (!FinishEditing() || (_planetDesigner is { } designer && !designer.ConfirmClose()))
+        {
+            eventArgs.Cancel = true;
+            return;
+        }
         if (DataContext is not MainViewModel { HasPendingChanges: true } viewModel)
         {
             return;
@@ -80,32 +108,11 @@ public partial class MainWindow : Window
         UpdateShiftDragMode(shiftHeld);
 
         var position = eventArgs.GetPosition(MapSquare);
-        if (_coordinateDragNode is { Model: { } row } && DataContext is MainViewModel viewModel)
+        if (_coordinateDragNode is not null)
         {
-            if (eventArgs.LeftButton == MouseButtonState.Pressed)
-            {
-                if (!_coordinateDragMoved &&
-                    (Math.Abs(position.X - _coordinateDragStart.X) >= SystemParameters.MinimumHorizontalDragDistance ||
-                     Math.Abs(position.Y - _coordinateDragStart.Y) >= SystemParameters.MinimumVerticalDragDistance))
-                {
-                    _coordinateDragMoved = true;
-                }
-
-                if (_coordinateDragMoved)
-                {
-                    var normalized = CoordinateGridLayer.NormalizePosition(
-                        position,
-                        new Size(MapSquare.ActualWidth, MapSquare.ActualHeight));
-                    viewModel.PreviewCoordinateDrag(
-                        row,
-                        new Point(normalized.X + _coordinateDragOffset.X, normalized.Y + _coordinateDragOffset.Y));
-                }
-                eventArgs.Handled = true;
-            }
-            else
-            {
-                EndCoordinateDrag(cancel: false);
-            }
+            PreviewCoordinateDrag(position);
+            eventArgs.Handled = true;
+            if (eventArgs.LeftButton != MouseButtonState.Pressed) EndCoordinateDrag(cancel: false);
         }
 
         if (CoordinateGrid.IsVisible)
@@ -118,24 +125,42 @@ public partial class MainWindow : Window
         }
     }
 
+    private void PreviewCoordinateDrag(Point position)
+    {
+        if (_coordinateDragNode?.Model is not { } row || DataContext is not MainViewModel editor) return;
+        if (!_coordinateDragMoved &&
+            Math.Abs(position.X - _coordinateDragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(position.Y - _coordinateDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+        _coordinateDragMoved = true;
+        var normalized = CoordinateGridLayer.NormalizePosition(position, MapSquare.RenderSize);
+        editor.PreviewCoordinateDrag(row,
+            new Point(normalized.X + _coordinateDragOffset.X, normalized.Y + _coordinateDragOffset.Y));
+    }
+
     private void OnMapSquarePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs eventArgs)
     {
         if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ||
             FindHierarchyNode(eventArgs.OriginalSource as DependencyObject) is not { Model: { } row } node ||
-            DataContext is not MainViewModel viewModel)
+            DataContext is not MainViewModel { IsAddingRelay: false } viewModel)
         {
             return;
         }
 
         UpdateShiftDragMode(true);
         viewModel.SelectMapNode(node);
+        eventArgs.Handled = true;
         if (!viewModel.BeginCoordinateDrag(row))
         {
             return;
         }
 
+        if (!Mouse.Capture(MapSquare, CaptureMode.SubTree))
+        {
+            viewModel.CompleteCoordinateDrag(cancel: true);
+            return;
+        }
         _coordinateDragNode = node;
-        Mouse.Capture(MapSquare, CaptureMode.SubTree);
         var position = eventArgs.GetPosition(MapSquare);
         var normalized = CoordinateGridLayer.NormalizePosition(
             position,
@@ -147,7 +172,6 @@ public partial class MainWindow : Window
             rowCoordinates.Y - normalized.Y);
         _coordinateDragMoved = false;
         CoordinateGrid.ShowCursor(position);
-        eventArgs.Handled = true;
     }
 
     private void OnMapSquarePreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs eventArgs)
@@ -157,15 +181,16 @@ public partial class MainWindow : Window
             return;
         }
 
-        EndCoordinateDrag(cancel: false);
         eventArgs.Handled = true;
+        PreviewCoordinateDrag(eventArgs.GetPosition(MapSquare));
+        EndCoordinateDrag(cancel: false);
     }
 
     private void OnMapSquareLostMouseCapture(object sender, MouseEventArgs eventArgs)
     {
-        if (!_endingCoordinateDrag && _coordinateDragNode is not null)
+        if (_coordinateDragNode is not null && !MapSquare.IsMouseCaptured)
         {
-            EndCoordinateDrag(cancel: false);
+            EndCoordinateDrag(cancel: eventArgs.LeftButton == MouseButtonState.Pressed);
         }
     }
 
@@ -187,6 +212,12 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnPreviewKeyDown(object sender, KeyEventArgs eventArgs)
     {
+        if (Finder.IsVisible) return;
+        if (HandleShortcut(eventArgs))
+        {
+            eventArgs.Handled = true;
+            return;
+        }
         if (eventArgs.Key is Key.LeftShift or Key.RightShift)
         {
             UpdateShiftDragMode(true);
@@ -222,6 +253,18 @@ public partial class MainWindow : Window
     private void MainWindow_OnClosed(object? sender, EventArgs eventArgs)
     {
         var viewModel = _subscribedViewModel ?? DataContext as MainViewModel;
+        if (viewModel is not null)
+        {
+            var preferences = new EditorPreferences
+            {
+                Relays = MapViewport.ShowRelays, Names = MapViewport.ShowLabels,
+                TargetingLines = MapViewport.ShowReticle, Animate = MapViewport.Animate,
+                Grid = viewModel.IsCoordinateGridVisible, Surfaces = Surfaces.IsChecked == true,
+                Designer = _designerPreferences
+            };
+            if (preferences != _initialPreferences) _preferenceStore.Save(preferences);
+        }
+        MapViewport.CancelTransition();
         SubscribeToViewModel(null);
         MapSquare.ForceCursor = false;
         MapSquare.ClearValue(CursorProperty);
@@ -229,32 +272,54 @@ public partial class MainWindow : Window
     }
 
     private void MainWindow_OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs eventArgs)
-        => SubscribeToViewModel(eventArgs.NewValue as MainViewModel);
+    {
+        if (eventArgs.NewValue is MainViewModel editor)
+            editor.IsCoordinateGridVisible = _subscribedViewModel?.IsCoordinateGridVisible ?? _initialPreferences.Grid;
+        SubscribeToViewModel(eventArgs.NewValue as MainViewModel);
+        RefreshMap();
+    }
 
     private void SubscribeToViewModel(MainViewModel? viewModel)
     {
         if (_subscribedViewModel is not null)
         {
             _subscribedViewModel.PlanetDesignerRequested -= ViewModel_OnPlanetDesignerRequested;
-            _subscribedViewModel.TableViewer.PropertyChanged -= TableViewer_OnPropertyChanged;
+            _subscribedViewModel.Inspector.PropertyChanged -= Inspector_Changed;
+            _subscribedViewModel.PropertyChanged -= Scene_Changed;
         }
 
         _subscribedViewModel = viewModel;
         if (_subscribedViewModel is not null)
         {
             _subscribedViewModel.PlanetDesignerRequested += ViewModel_OnPlanetDesignerRequested;
-            _subscribedViewModel.TableViewer.PropertyChanged += TableViewer_OnPropertyChanged;
+            _subscribedViewModel.Inspector.PropertyChanged += Inspector_Changed;
+            _subscribedViewModel.PropertyChanged += Scene_Changed;
         }
-
-        ConfigureTableColumns();
     }
 
-    private void TableViewer_OnPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
+    private void SurfaceModeChanged(object sender, RoutedEventArgs args) => RefreshMap();
+
+    private void Scene_Changed(object? sender, PropertyChangedEventArgs args)
     {
-        if (eventArgs.PropertyName == nameof(TableViewerViewModel.Columns))
-        {
-            ConfigureTableColumns();
-        }
+        if (args.PropertyName is nameof(MainViewModel.CurrentViewModel) or nameof(MainViewModel.IsTableViewVisible))
+            RefreshMap();
+    }
+
+    private void RefreshMap()
+    {
+        if (!IsLoaded) return;
+        if (_subscribedViewModel is { IsGalaxyViewVisible: true, CurrentViewModel: MapViewModelBase scene } editor)
+            MapViewport.ShowScene(editor, scene, Surfaces.IsChecked == true);
+        else
+            MapViewport.CancelTransition();
+    }
+
+    private void Inspector_Changed(object? sender, PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName == nameof(PropertyInspectorViewModel.InspectedRow))
+            InspectorPane.RefreshArtwork();
+        if (args.PropertyName == nameof(PropertyInspectorViewModel.CurrentKey))
+            InspectorPane.ResetScroll();
     }
 
     private void ViewModel_OnPlanetDesignerRequested(object? sender, PlanetDesignerRequestedEventArgs eventArgs)
@@ -277,15 +342,17 @@ public partial class MainWindow : Window
 
         try
         {
-            var window = new PlanetDesignerWindow(_subscribedViewModel.CreatePlanetDesigner(
-                eventArgs.PlanetKey,
-                eventArgs.ModuleTag))
-            {
-                Owner = this
-            };
+            var editor = _subscribedViewModel;
+            var model = editor.CreatePlanetDesigner(eventArgs.PlanetKey, eventArgs.ModuleTag);
+            _designerPreferences.Apply(model);
+            var window = new PlanetDesignerWindow(model) { Owner = this };
+            window.Preview.AnimationPaused = _designerPreferences.Paused;
             _planetDesigner = window;
+            editor.MapNamesChanged += model.RefreshMapNames;
             window.Closed += (_, _) =>
             {
+                editor.MapNamesChanged -= model.RefreshMapNames;
+                _designerPreferences = DesignerPreferences.Capture(model, window.Preview.AnimationPaused);
                 if (ReferenceEquals(_planetDesigner, window))
                 {
                     _planetDesigner = null;
@@ -328,25 +395,12 @@ public partial class MainWindow : Window
             return;
         }
 
-        try
-        {
-            _endingCoordinateDrag = true;
-            if (DataContext is MainViewModel viewModel)
-            {
-                viewModel.CompleteCoordinateDrag(cancel);
-            }
-            _coordinateDragNode = null;
-            _coordinateDragMoved = false;
-            _coordinateDragOffset = default;
-            if (ReferenceEquals(Mouse.Captured, MapSquare) || MapSquare.IsMouseCaptureWithin)
-            {
-                Mouse.Capture(null);
-            }
-        }
-        finally
-        {
-            _endingCoordinateDrag = false;
-        }
+        // Release capture before the drop can open the module picker.
+        _coordinateDragNode = null;
+        _coordinateDragMoved = false;
+        _coordinateDragOffset = default;
+        if (MapSquare.IsMouseCaptured) MapSquare.ReleaseMouseCapture();
+        if (DataContext is MainViewModel viewModel) viewModel.CompleteCoordinateDrag(cancel);
     }
 
     private static HierarchyNodeViewModel? FindHierarchyNode(DependencyObject? source)
@@ -370,183 +424,22 @@ public partial class MainWindow : Window
         _ => default
     };
 
-    private void InspectorField_OnPreviewKeyDown(object sender, KeyEventArgs eventArgs)
+    private void ValidationSearch_Changed(object sender, TextChangedEventArgs args) => ApplyValidationFilter();
+
+    private void ValidationFilter_Changed(object sender, RoutedEventArgs args) => ApplyValidationFilter();
+
+    private void ApplyValidationFilter()
     {
-        if (eventArgs.Key != Key.Enter || sender is not TextBox { IsReadOnly: false } textBox)
+        if (DiagnosticsList is null) return;
+        var hideInfo = HideInfo.IsChecked == true;
+        var terms = ValidationSearch.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        DiagnosticsList.Items.Filter = item =>
         {
-            return;
-        }
-
-        textBox.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
-        if (textBox.DataContext is InspectorFieldViewModel { HasError: false })
-        {
-            textBox.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
-        }
-
-        eventArgs.Handled = true;
-    }
-
-    private void ColorField_OnClick(object sender, RoutedEventArgs eventArgs)
-    {
-        if (sender is not Button { DataContext: InspectorFieldViewModel field } || field.IsReadOnly) return;
-        var dialog = new ColorPickerWindow(field.Value) { Owner = this };
-        if (dialog.ShowDialog() == true && dialog.Result is { } value) field.Value = value;
-    }
-
-    private void TableGrid_OnLoaded(object sender, RoutedEventArgs eventArgs)
-        => ConfigureTableColumns();
-
-    private void ConfigureTableColumns()
-    {
-        if (DataContext is not MainViewModel viewModel || TableGrid is null)
-        {
-            return;
-        }
-
-        var textStyle = (Style)FindResource("TwoDaCellTextStyle");
-        var editorStyle = (Style)FindResource("TwoDaCellEditorStyle");
-        var baseCellStyle = (Style)FindResource("TwoDaCellBaseStyle");
-        var moduleColorConverter = (IValueConverter)FindResource("ModuleColorBrushConverter");
-        TableGrid.Columns.Clear();
-        for (var index = 0; index < viewModel.TableViewer.Columns.Count; index++)
-        {
-            var column = viewModel.TableViewer.Columns[index];
-            var cellStyle = new Style(typeof(DataGridCell), baseCellStyle);
-            cellStyle.Setters.Add(new Setter(
-                DataGridCell.BorderBrushProperty,
-                new Binding($"Cells[{index}].EffectiveModuleColor") { Converter = moduleColorConverter }));
-            cellStyle.Setters.Add(new Setter(
-                ToolTipProperty,
-                new Binding($"Cells[{index}].ToolTipText")));
-
-            var stagedTrigger = new DataTrigger
-            {
-                Binding = new Binding($"Cells[{index}].IsStaged"),
-                Value = true
-            };
-            stagedTrigger.Setters.Add(new Setter(DataGridCell.BackgroundProperty, FindResource("AccentDimBrush")));
-            stagedTrigger.Setters.Add(new Setter(DataGridCell.BorderThicknessProperty, new Thickness(1.5)));
-            cellStyle.Triggers.Add(stagedTrigger);
-
-            // Keep selection visually distinct from the filled staged-edit state.
-            var selectedTrigger = new Trigger
-            {
-                Property = DataGridCell.IsSelectedProperty,
-                Value = true
-            };
-            selectedTrigger.Setters.Add(new Setter(DataGridCell.BorderBrushProperty, Brushes.White));
-            selectedTrigger.Setters.Add(new Setter(DataGridCell.BorderThicknessProperty, new Thickness(2)));
-            cellStyle.Triggers.Add(selectedTrigger);
-
-            var readOnlyTrigger = new DataTrigger
-            {
-                Binding = new Binding($"Cells[{index}].IsReadOnly"),
-                Value = true
-            };
-            readOnlyTrigger.Setters.Add(new Setter(DataGridCell.OpacityProperty, 0.58));
-            cellStyle.Triggers.Add(readOnlyTrigger);
-
-            // Invalid input must remain visible while the cell is still selected/editing.
-            // Keep this trigger last so validation styling wins over every passive state.
-            var errorTrigger = new DataTrigger
-            {
-                Binding = new Binding($"Cells[{index}].HasError"),
-                Value = true
-            };
-            errorTrigger.Setters.Add(new Setter(DataGridCell.BackgroundProperty, new SolidColorBrush(Color.FromRgb(0x35, 0x1A, 0x20))));
-            errorTrigger.Setters.Add(new Setter(DataGridCell.BorderBrushProperty, FindResource("DangerBrush")));
-            errorTrigger.Setters.Add(new Setter(DataGridCell.BorderThicknessProperty, new Thickness(2)));
-            cellStyle.Triggers.Add(errorTrigger);
-
-            TableGrid.Columns.Add(new DataGridTextColumn
-            {
-                Header = column.Name,
-                // A OneWay DataGridBoundColumn is coerced read-only by WPF. EditValue is only a
-                // presentation buffer; CellEditEnding still routes the mutation through the shared workflow.
-                Binding = new Binding($"Cells[{index}].EditValue") { Mode = BindingMode.TwoWay },
-                CellStyle = cellStyle,
-                ElementStyle = textStyle,
-                EditingElementStyle = editorStyle,
-                IsReadOnly = !viewModel.TableViewer.IsEditingAvailable,
-                MinWidth = string.Equals(column.Name, CsvRowSnapshot.RowIdColumnName, StringComparison.OrdinalIgnoreCase)
-                    ? 72
-                    : 86,
-                MaxWidth = 420,
-                Width = ColumnWidth(column.Name)
-            });
-        }
-
-        TableGrid.FrozenColumnCount = TableGrid.Columns.Count == 0 ? 0 : 1;
-    }
-
-    private static DataGridLength ColumnWidth(string columnName)
-        => columnName.ToUpperInvariant() switch
-        {
-            "ROW ID" => new DataGridLength(78),
-            "NAMETEXT" or "BACKGROUND" or "EVENT" or "MAP" or "STARTPOINT" => new DataGridLength(180),
-            "SYSTEMLEVELTYPE" or "PLANETLEVELTYPE" or "VISIBLECONDITIONAL" or "VISIBLEFUNCTION" or
-                "VISIBLEPARAMETER" or "USABLECONDITIONAL" or "USABLEFUNCTION" or "USABLEPARAMETER" =>
-                new DataGridLength(145),
-            _ => new DataGridLength(118)
+            if (item is not ValidationDiagnostic diagnostic || hideInfo && diagnostic.Severity == ValidationSeverity.Info)
+                return false;
+            var text = $"{diagnostic.Code} {diagnostic.Severity} {diagnostic.Location} {diagnostic.Message}";
+            return terms.All(term => text.Contains(term, StringComparison.OrdinalIgnoreCase));
         };
-
-    private void TableGrid_OnCellEditEnding(object sender, DataGridCellEditEndingEventArgs eventArgs)
-    {
-        if (eventArgs.Row.Item is not TableRowViewModel row ||
-            DataContext is not MainViewModel viewModel)
-        {
-            return;
-        }
-
-        if (eventArgs.EditAction == DataGridEditAction.Cancel)
-        {
-            viewModel.TableViewer.CancelCellEdit(row, eventArgs.Column.DisplayIndex);
-            return;
-        }
-
-        if (eventArgs.EditingElement is not TextBox editor)
-        {
-            return;
-        }
-
-        var result = viewModel.TableViewer.CommitCellEdit(row, eventArgs.Column.DisplayIndex, editor.Text);
-        if (!result.Succeeded)
-        {
-            eventArgs.Cancel = true;
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                editor.Focus();
-                editor.SelectAll();
-            }), DispatcherPriority.Input);
-            return;
-        }
-
-        Dispatcher.BeginInvoke(new Action(() => viewModel.TableViewer.RefreshIfNeeded()),
-            DispatcherPriority.Background);
-    }
-
-    private void TableGrid_OnBeginningEdit(object sender, DataGridBeginningEditEventArgs eventArgs)
-    {
-        if (eventArgs.Row.Item is TableRowViewModel row &&
-            DataContext is MainViewModel viewModel &&
-            viewModel.TableViewer.IsCellReadOnly(row, eventArgs.Column.DisplayIndex))
-        {
-            eventArgs.Cancel = true;
-        }
-    }
-
-    private void TableGrid_OnPreviewMouseWheel(object sender, MouseWheelEventArgs eventArgs)
-    {
-        if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ||
-            FindVisualDescendant<ScrollViewer>(TableGrid) is not { } scrollViewer)
-        {
-            return;
-        }
-
-        scrollViewer.ScrollToHorizontalOffset(Math.Max(
-            0,
-            scrollViewer.HorizontalOffset - eventArgs.Delta / 120d * 96d));
-        eventArgs.Handled = true;
     }
 
     private void DiagnosticsHeader_OnDragDelta(object sender, DragDeltaEventArgs eventArgs)
@@ -623,30 +516,6 @@ public partial class MainWindow : Window
         }
 
         return false;
-    }
-
-    private static T? FindVisualDescendant<T>(DependencyObject? root) where T : DependencyObject
-    {
-        if (root is null)
-        {
-            return null;
-        }
-
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-        {
-            var child = VisualTreeHelper.GetChild(root, index);
-            if (child is T match)
-            {
-                return match;
-            }
-
-            if (FindVisualDescendant<T>(child) is { } descendant)
-            {
-                return descendant;
-            }
-        }
-
-        return null;
     }
 
     private static DependencyObject? GetParent(DependencyObject child)

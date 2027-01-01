@@ -57,7 +57,6 @@ public sealed class WorkspaceWorkflowService
     }
 
     public IReadOnlyList<ValidationDiagnostic> StartupDiagnostics => _startupDiagnostics;
-    public IReadOnlyList<RememberedModule> MissingRememberedModules => _missingRememberedModules;
 
     public WorkflowResult LoadBuiltIn()
     {
@@ -1025,12 +1024,7 @@ public sealed class WorkspaceWorkflowService
         foreach (var table in ReservableTables)
         foreach (var row in layer.Rows(table))
         {
-            var overridesLowerLayer = workspace.GetOverrideChain(row.Key).Any(candidate =>
-                !string.Equals(candidate.Origin?.ModuleTag, module.Tag, StringComparison.OrdinalIgnoreCase));
-            if (overridesLowerLayer)
-            {
-                continue;
-            }
+            if (workspace.HasOtherInstance(row.Key, module)) continue;
 
             var oldRange = module.Reservations.GetRange(table);
             var newRange = reservations.GetRange(table);

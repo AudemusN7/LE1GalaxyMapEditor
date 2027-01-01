@@ -6,11 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="LegendaryExplorerCore">
+      <HintPath>..\..\src\LE1GalaxyMapEditor\lib\LegendaryExplorerCore\LegendaryExplorerCore.dll</HintPath>
+    </Reference>
     <ProjectReference Include="..\..\src\LE1GalaxyMapEditor\LE1GalaxyMapEditor.csproj" />
-    <!-- Project-reference Content is not guaranteed to propagate after a clean
-         standalone build. Mirror the deployed data layout used by the loader. -->
-    <None Include="..\..\src\LE1GalaxyMapEditor\resources\data\*.csv"
-          Link="resources\data\%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

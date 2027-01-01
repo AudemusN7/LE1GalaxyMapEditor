@@ -605,7 +605,7 @@ internal static partial class Program
             PlanetShaderNameRequest? shaderRequest = null;
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")),
                 editTargetSelector: (_, modules) =>
                 {
@@ -668,8 +668,8 @@ internal static partial class Program
         var planet = new CsvGalaxyMapLoader().LoadBuiltIn().Planets.Single(planet =>
             planet.ExtraFields.GetValueOrDefault("Shader") == "GXM_Earth");
         var sharedTexture = new PlanetPreviewTextureSource(
-            "test-stars",
-            File.ReadAllBytes(Path.Combine(FindTextureDirectory(), "stars_bg.jpg")));
+            "test-material",
+            TestImage());
         using var renderer = new PlanetPreviewRenderer(
             320,
             180,
@@ -717,20 +717,26 @@ internal static partial class Program
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var textureService = new GalaxyMapTextureService();
-        var textures = Task.Run(() => textureService.GetPackageTextureData([], references))
+        True(textureService.GetPreviewTextureData([], "MissingMod.GXM_PlanetNormal01") is null,
+            "A broken qualified reference cannot silently display a vanilla sampler with the same leaf.");
+        True(textureService.GetPreviewTextureData([], "GXM_PlanetNormal01") is not null,
+            "Unqualified legacy references can still resolve a unique leaf.");
+        True(textureService.GetPreviewTextureData([], "Texture2D'BIOA_GXM10_T.GXM_PlanetNormal01'") is not null,
+            "Class-qualified paths identify the same sampler.");
+        var textures = Task.Run(() => textureService.GetPreviewTextureData([], references))
             .GetAwaiter().GetResult();
         Equal(references.Length, textures.Count,
             "every renderer GXM texture resolves from BIOA_NOR10_03_GM_LAY.pcc");
         foreach (var reference in references)
         {
             True(textures.TryGetValue(reference, out var texture) &&
-                 texture.Contents.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }),
-                $"{reference} decodes to PNG data");
+                 texture.Contents.Length > 0 && texture.Contents.Length == texture.BgraWidth * texture.BgraHeight * 4,
+                $"{reference} decodes to BGRA pixels");
         }
 
         var sources = textures.ToDictionary(
             item => item.Key,
-            item => new PlanetPreviewTextureSource(item.Value.CacheKey, item.Value.Contents),
+            item => item.Value.ToPreviewSource(),
             StringComparer.OrdinalIgnoreCase);
         var earth = new CsvGalaxyMapLoader().LoadBuiltIn().Planets.Single(planet =>
             planet.ExtraFields.GetValueOrDefault("Shader") == "GXM_Earth");
@@ -741,7 +747,7 @@ internal static partial class Program
             materialTextureResolver: reference => sources.GetValueOrDefault(reference));
         var frame = renderer.Render(material, new());
         Equal(0, frame.MissingTextures.Count,
-            "Earth renders from package textures without the stars fallback");
+            "Earth renders from package textures");
     }
 
     private static void CompactMapNumberFormatting()

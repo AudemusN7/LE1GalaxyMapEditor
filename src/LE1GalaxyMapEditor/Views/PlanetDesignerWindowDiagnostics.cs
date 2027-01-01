@@ -10,8 +10,6 @@ public sealed class PlanetDesignerWindowDiagnostics
     private long _scheduledPreviewDispatches;
     private long _timerTicks;
     private long _renderAttempts;
-    private long _renderSkipsUnavailable;
-    private long _renderSkipsBusy;
     private long _framesPresented;
     private long _rendererInitializationsStarted;
     private long _rendererInitializationsCompleted;
@@ -24,8 +22,6 @@ public sealed class PlanetDesignerWindowDiagnostics
         Interlocked.Read(ref _scheduledPreviewDispatches),
         Interlocked.Read(ref _timerTicks),
         Interlocked.Read(ref _renderAttempts),
-        Interlocked.Read(ref _renderSkipsUnavailable),
-        Interlocked.Read(ref _renderSkipsBusy),
         Interlocked.Read(ref _framesPresented),
         Interlocked.Read(ref _rendererInitializationsStarted),
         Interlocked.Read(ref _rendererInitializationsCompleted),
@@ -37,8 +33,6 @@ public sealed class PlanetDesignerWindowDiagnostics
     internal void RecordScheduledPreviewDispatch() => Interlocked.Increment(ref _scheduledPreviewDispatches);
     internal void RecordTimerTick() => Interlocked.Increment(ref _timerTicks);
     internal void RecordRenderAttempt() => Interlocked.Increment(ref _renderAttempts);
-    internal void RecordRenderSkipUnavailable() => Interlocked.Increment(ref _renderSkipsUnavailable);
-    internal void RecordRenderSkipBusy() => Interlocked.Increment(ref _renderSkipsBusy);
     internal void RecordFramePresented() => Interlocked.Increment(ref _framesPresented);
     internal void RecordRendererInitializationStarted() => Interlocked.Increment(ref _rendererInitializationsStarted);
     internal void RecordRendererInitializationCompleted() => Interlocked.Increment(ref _rendererInitializationsCompleted);
@@ -52,8 +46,6 @@ public readonly record struct PlanetDesignerWindowDiagnosticSnapshot(
     long ScheduledPreviewDispatches,
     long TimerTicks,
     long RenderAttempts,
-    long RenderSkipsUnavailable,
-    long RenderSkipsBusy,
     long FramesPresented,
     long RendererInitializationsStarted,
     long RendererInitializationsCompleted,
@@ -68,8 +60,6 @@ public readonly record struct PlanetDesignerWindowDiagnosticSnapshot(
         current.ScheduledPreviewDispatches - previous.ScheduledPreviewDispatches,
         current.TimerTicks - previous.TimerTicks,
         current.RenderAttempts - previous.RenderAttempts,
-        current.RenderSkipsUnavailable - previous.RenderSkipsUnavailable,
-        current.RenderSkipsBusy - previous.RenderSkipsBusy,
         current.FramesPresented - previous.FramesPresented,
         current.RendererInitializationsStarted - previous.RendererInitializationsStarted,
         current.RendererInitializationsCompleted - previous.RendererInitializationsCompleted,

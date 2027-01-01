@@ -1,4 +1,4 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.MoveDestinationWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.MoveDestinationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Move galaxy-map entry" Width="520" SizeToContent="Height"
@@ -13,7 +13,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel>
-            <TextBlock x:Name="HeadingText" Foreground="#62BEEA" FontWeight="Bold"/>
+            <TextBlock FontFamily="{StaticResource HeaderFont}" x:Name="HeadingText" Foreground="#62BEEA" FontWeight="Normal"/>
             <TextBlock x:Name="SummaryText" Margin="0,8,0,18" TextWrapping="Wrap" Foreground="#91A4B2"/>
         </StackPanel>
 

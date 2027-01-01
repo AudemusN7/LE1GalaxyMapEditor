@@ -5,6 +5,11 @@ namespace LE1GalaxyMapEditor.Rendering;
 /// <summary>Material parameters use .NET types to keep SharpDX inside the renderer.</summary>
 public sealed class PlanetRenderMaterial
 {
+    public const string CoronaReference = "BIOA_GXM10_T.GXM_CoronaGradient";
+
+    public string[] TextureReferences() =>
+        [NormalMap, CityEmissive, ContinentMask01, ContinentMask02, ContinentTexture, OceanTexture, AtmosphereMaster];
+
     public float HorizonAtmosphereIntensity { get; set; } = 0.7f;
     public float HorizonAtmosphereFalloff { get; set; } = 6;
     public float BumpAmount { get; set; }
@@ -50,8 +55,17 @@ public sealed class PlanetRenderMaterial
     public float Brightness0 { get; set; } = 2;
     public float Brightness1 { get; set; } = 1.5f;
     public float Brightness2 { get; set; } = 3;
+}
 
-    public PlanetRenderMaterial Clone() => (PlanetRenderMaterial)MemberwiseClone();
+/// <summary>Inspection passes are preview-only. Values match PreviewSurface.hlsl.</summary>
+public enum PlanetPreviewChannel
+{
+    Beauty,
+    Albedo,
+    Normals,
+    Emission,
+    Clouds,
+    LandMask
 }
 
 public readonly record struct PlanetPreviewOptions(
@@ -59,7 +73,16 @@ public readonly record struct PlanetPreviewOptions(
     bool PointLights = true,
     bool PostProcessed = true,
     bool Corona = true,
-    bool Stars = true);
+    bool Stars = true)
+{
+    public PlanetPreviewOptions() : this(true, true, true, true, true) { }
+
+    public PlanetPreviewChannel Channel { get; init; }
+    public bool Globe { get; init; }
+    public float Zoom { get; init; } = 1;
+    public float Yaw { get; init; }
+    public float Pitch { get; init; }
+}
 
 public sealed record PlanetPreviewFrame(
     byte[] BgraPixels,
@@ -68,9 +91,8 @@ public sealed record PlanetPreviewFrame(
     TimeSpan RenderTime,
     IReadOnlyList<string> MissingTextures);
 
-internal readonly record struct ValidationMode(
-    bool Lit,
-    bool PointLights,
-    bool PostProcessed,
-    bool Corona,
-    bool Stars);
+public readonly record struct PlanetPreviewFrameInfo(
+    int Width,
+    int Height,
+    TimeSpan RenderTime,
+    IReadOnlyList<string> MissingTextures);

@@ -431,45 +431,39 @@ internal static partial class Program
         coordinateGrid.HideCursor();
         True(coordinateGrid.CursorPosition is null, "cursor display can be cleared");
 
-        var anchoredChild = new Border { Width = 150, Height = 80 };
-        var normalizedCanvas = new NormalizedCanvas { Width = 500, Height = 500 };
-        normalizedCanvas.Children.Add(anchoredChild);
-        NormalizedCanvas.SetX(anchoredChild, 0.3);
-        NormalizedCanvas.SetY(anchoredChild, 0.4);
-        NormalizedCanvas.SetAnchorY(anchoredChild, 21);
-        normalizedCanvas.Measure(new Size(500, 500));
-        normalizedCanvas.Arrange(new Rect(0, 0, 500, 500));
-        NearlyEqual(75, VisualTreeHelper.GetOffset(anchoredChild).X, "marker is horizontally centred on X");
-        NearlyEqual(179, VisualTreeHelper.GetOffset(anchoredChild).Y, "marker row centre is anchored on Y");
-        NormalizedCanvas.SetY(anchoredChild, 0.97);
-        NormalizedCanvas.SetAnchorFromBottom(anchoredChild, true);
-        normalizedCanvas.Arrange(new Rect(0, 0, 500, 500));
-        NearlyEqual(426, VisualTreeHelper.GetOffset(anchoredChild).Y,
-            "bottom-edge markers anchor from the lower marker row after placing their label above");
+        using var systemNode = new HierarchyNodeViewModel(new GalaxySystem { RowId = 12 }, _ => { });
+        // Match MapMarkers.xaml. The default WPF button template adds a hit-testable border.
+        var marker = new MapMarker
+        {
+            DataContext = systemNode, Title = "Matano", Template = new ControlTemplate(typeof(MapMarker))
+        };
+        var canvas = new NormalizedCanvas();
+        canvas.Children.Add(marker);
+        NormalizedCanvas.SetX(marker, 0.3);
+        NormalizedCanvas.SetY(marker, 0.4);
+        canvas.Measure(new Size(500, 500));
+        canvas.Arrange(new Rect(0, 0, 500, 500));
+        var offset = VisualTreeHelper.GetOffset(marker);
+        NearlyEqual(200, offset.Y + marker.ActualHeight / 2, "caption stays level with its marker");
+        var hit = VisualTreeHelper.HitTest(marker, new Point(150, 200) - offset)?.VisualHit;
+        True(hit == marker, "the stored coordinates hit the marker itself");
+        NormalizedCanvas.SetY(marker, 0.97);
+        canvas.Arrange(new Rect(0, 0, 500, 500));
+        NearlyEqual(485, VisualTreeHelper.GetOffset(marker).Y + marker.ActualHeight / 2,
+            "a bottom-edge marker keeps its coordinate with the label alongside");
     }
 
     private static void TextureMappingIgnoresPngAlpha()
     {
-        Equal("Cluster03.jpg",
-            GalaxyMapTextureService.ResolveClusterAssetName("BIOA_GalaxyMap_T.Cluster03")!,
-            "CSV object reference mapping");
-        Equal("Cluster03.jpg",
-            GalaxyMapTextureService.ResolveClusterAssetName("cluster3.PNG")!,
-            "bare case-insensitive texture mapping");
-        True(GalaxyMapTextureService.ResolveClusterAssetName(string.Empty) is null, "blank texture reference");
-        True(GalaxyMapTextureService.ResolveClusterAssetName("../Cluster03") is null, "path-like reference rejected");
-        True(GalaxyMapTextureService.ResolveClusterAssetName("BIOA_GalaxyMap_T.NotACluster") is null,
-            "malformed texture reference rejected");
-
-        var textures = new GalaxyMapTextureService(FindTextureDirectory());
+        var textures = new GalaxyMapTextureService();
         var decoded = textures.LoadTextureBytes(
-            "retained-stars-background",
-            File.ReadAllBytes(Path.Combine(FindTextureDirectory(), "stars_bg.jpg")));
-        NotNull(decoded, "retained non-game background texture loads");
+            "test-image",
+            TestImage());
+        NotNull(decoded, "custom PNG texture loads");
         Equal(PixelFormats.Bgr32, decoded!.Format, "decoded textures ignore source alpha");
         True(decoded.IsFrozen, "decoded texture is safe to share across threads");
         True(textures.CanDecodeImageBytes(
-                File.ReadAllBytes(Path.Combine(FindTextureDirectory(), "stars_bg.jpg"))),
+                TestImage()),
             "validation uses the production decoder without requiring a cache key");
         True(!textures.CanDecodeImageBytes([0, 1, 2, 3]),
             "validation rejects bytes the production decoder cannot read");
@@ -480,8 +474,8 @@ internal static partial class Program
         True(ReferenceEquals(
                 decoded,
                 textures.LoadTextureBytes(
-                    "retained-stars-background",
-                    File.ReadAllBytes(Path.Combine(FindTextureDirectory(), "stars_bg.jpg")))),
+                    "test-image",
+                    TestImage())),
             "decoded texture is cached");
     }
 
@@ -491,7 +485,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()));
+                new GalaxyMapTextureService());
             True(viewModel.LoadFolder(folder), "fixture loads");
 
             Equal(1, viewModel.HierarchyRoots.Count, "hierarchy has one galaxy root");
@@ -590,7 +584,7 @@ internal static partial class Program
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(FindTextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
 
@@ -757,7 +751,7 @@ internal static partial class Program
         document.Relays.Add(relay);
         document.RebuildRelationships();
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Render);
-        True(CountRelayPixels(layer) > 0, "adding to the existing collection redraws the Relay line");
+        True(CountRelayPixels(layer) > 360, "adding a connection redraws a thick red line across the 187-pixel route");
 
         True(document.Relays.Remove(relay), "Relay row can be removed");
         Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Render);
@@ -773,7 +767,7 @@ internal static partial class Program
         var pixels = new byte[stride * size];
         bitmap.CopyPixels(pixels, stride, 0);
 
-        var redPixels = 0;
+        var relayPixels = 0;
         for (var index = 0; index < pixels.Length; index += 4)
         {
             var blue = pixels[index];
@@ -781,11 +775,11 @@ internal static partial class Program
             var red = pixels[index + 2];
             if (red > 150 && red > green * 1.7 && red > blue * 1.4)
             {
-                redPixels++;
+                relayPixels++;
             }
         }
 
-        return redPixels;
+        return relayPixels;
     }
 
     private static void DuplicateRowIdsAreRejected()

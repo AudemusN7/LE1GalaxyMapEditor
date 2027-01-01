@@ -1,4 +1,4 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.PlanetShaderNameWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.PlanetShaderNameWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Choose Planet Shader name"
@@ -18,10 +18,10 @@
         </Grid.RowDefinitions>
 
         <StackPanel>
-            <TextBlock Text="CHOOSE UNIQUE SHADER NAME"
+            <TextBlock FontFamily="{StaticResource HeaderFont}" Text="CHOOSE UNIQUE SHADER NAME"
                        Foreground="{StaticResource AccentBrush}"
                        FontSize="11"
-                       FontWeight="Bold"/>
+                       FontWeight="Normal"/>
             <TextBlock x:Name="ExplanationText"
                        Foreground="{StaticResource MutedTextBrush}"
                        TextWrapping="Wrap"

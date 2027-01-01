@@ -36,7 +36,6 @@ public sealed record ValidationDiagnostic(
     int? CsvLine = null,
     IReadOnlyList<ValidationRepairTarget>? RepairTargets = null)
 {
-    public bool IsBlocking => Severity == ValidationSeverity.Error;
     public IReadOnlyList<ValidationRepairTarget> Repairs => RepairTargets ?? [];
 
     public string Location

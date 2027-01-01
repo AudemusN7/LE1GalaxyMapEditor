@@ -1,5 +1,6 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.ModuleTargetWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.ModuleTargetWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:models="clr-namespace:LE1GalaxyMapEditor.Models"
         Title="Choose edit module"
@@ -17,7 +18,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Margin="0,0,0,12">
-            <TextBlock Text="CHOOSE EDIT MODULE" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Bold" />
+            <TextBlock FontFamily="{StaticResource HeaderFont}" Text="CHOOSE EDIT MODULE" Foreground="{StaticResource AccentBrush}" FontSize="11" FontWeight="Normal" />
             <TextBlock Text="The selected BASEGAME row will be copied into this module as a complete same-ID override."
                        Foreground="{StaticResource MutedTextBrush}"
                        TextWrapping="Wrap"
@@ -42,7 +43,7 @@
                                  Margin="0,0,9,0" />
                         <StackPanel Grid.Column="1">
                             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding Tag}" Foreground="{StaticResource MutedTextBrush}" FontSize="10" />
+                            <controls:SmallCaption Text="{Binding Tag}" Foreground="{StaticResource MutedTextBrush}" FontSize="11.5" />
                         </StackPanel>
                         <TextBlock Grid.Column="2"
                                    Text="{Binding LoadOrder, StringFormat=Priority {0}}"
@@ -57,7 +58,7 @@
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,13,0,0">
             <Button Content="Cancel" IsCancel="True" Style="{StaticResource ChromeButtonStyle}" Margin="0,0,8,0" />
-            <Button Content="Use module" IsDefault="True" Click="AcceptButton_OnClick" Style="{StaticResource ChromeButtonStyle}" />
+            <Button x:Name="UseModule" Content="Use module" IsDefault="True" Click="AcceptButton_OnClick" Style="{StaticResource ChromeButtonStyle}" />
         </StackPanel>
     </Grid>
 </Window>

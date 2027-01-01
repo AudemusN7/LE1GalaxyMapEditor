@@ -1,4 +1,3 @@
-using System.Globalization;
 using LE1GalaxyMapEditor.Models;
 using LE1GalaxyMapEditor.Services;
 
@@ -6,26 +5,11 @@ namespace LE1GalaxyMapEditor.Workflows.Editing;
 
 public static class GalaxyMapRowAuthoring
 {
-    private static readonly IReadOnlyDictionary<GalaxyMapTable, IReadOnlySet<string>> KnownColumnsByTable =
-        new Dictionary<GalaxyMapTable, IReadOnlySet<string>>
-        {
-            [GalaxyMapTable.Cluster] = Fields("Label", "X", "Y", "Name", "NameText", "SphereSize", "Background"),
-            [GalaxyMapTable.System] = Fields("Label", "Cluster", "X", "Y", "Name", "NameText", "Scale", "ShowNebula"),
-            [GalaxyMapTable.Planet] = Fields("Label", "System", "X", "Y", "Name", "NameText", "ActiveWorld",
-                "Description", "ButtonLabel", "Map", "Scale", "RingColor", "OrbitRing", "SystemLevelType",
-                "PlanetLevelType", "Event", "ImageIndex"),
-            [GalaxyMapTable.PlotPlanet] = Fields("Code", "Name", "NameText"),
-            [GalaxyMapTable.Map] = Fields("Map", "StartPoint"),
-            [GalaxyMapTable.Relay] = Fields("StartCluster", "EndCluster")
-        };
-
-    private static readonly string[] PlotPlanetAvailabilityColumns =
-    [
-        "VisibleConditional", "VisibleFunction", "VisibleParameter",
-        "UsableConditional", "UsableFunction", "UsableParameter"
+    private static readonly string[] PlotPlanetAvailabilityColumns = [
+        .. AvailabilityPreset.Columns(AvailabilityScope.Visible), .. AvailabilityPreset.Columns(AvailabilityScope.Usable)
     ];
 
-    public static void PrepareNewRow(GalaxyMapLayer layer, GalaxyMapRow row)
+    public static void PrepareNewRow(GalaxyMapLayer layer, GalaxyMapRow row, bool captureValues = false)
     {
         var schema = layer.GetSchema(row.Table);
         if (schema is null)
@@ -33,7 +17,7 @@ public static class GalaxyMapRowAuthoring
             schema = CsvGalaxyMapLoader.GetCanonicalSchema(row.Table);
             layer.SetSchema(schema);
         }
-        var known = KnownColumns(row.Table);
+        var known = GalaxyMapTableReader.KnownColumns(row.Table);
         foreach (var header in schema.Headers.Skip(1).Where(header => !known.Contains(header)))
         {
             if (!row.ExtraFields.ContainsKey(header))
@@ -43,14 +27,18 @@ public static class GalaxyMapRowAuthoring
         }
 
         row.Origin = new GalaxyMapRowOrigin(layer.Module, OverridesLowerLayer: false);
-        var values = schema.Headers.Select((_, index) => index == 0
-            ? row.RowId.ToString(CultureInfo.InvariantCulture)
-            : string.Empty).ToArray();
-        var snapshot = new CsvRowSnapshot(
-            $"GalaxyMap_{row.Table}_part.csv",
-            sourceRowNumber: 0,
-            schema.Headers,
-            values);
+        // Clones get a new identity, but still need the source's typed cells.
+        // Match by column name because another module may have a different order.
+        var source = row.CsvSnapshot;
+        var cells = new GalaxyMapSourceCell[schema.Headers.Count];
+        cells[0] = GalaxyMapSourceCell.Int(row.RowId);
+        for (int index = 1; index < cells.Length; index++)
+        {
+            var header = schema.Headers[index];
+            cells[index] = source?.GetOriginalCell(header) ??
+                GalaxyMapSourceCell.Csv(captureValues ? GalaxyMapRowValueAccessor.GetCsvToken(row, header) : string.Empty);
+        }
+        var snapshot = CsvRowSnapshot.FromTypedRow($"GalaxyMap_{row.Table}_part.csv", 0, schema, cells);
         for (var index = 0; index < schema.Headers.Count; index++)
         {
             snapshot.MarkDirty(index == 0 ? CsvRowSnapshot.RowIdColumnName : schema.Headers[index]);
@@ -92,11 +80,4 @@ public static class GalaxyMapRowAuthoring
 
         return plot;
     }
-
-    private static IReadOnlySet<string> KnownColumns(GalaxyMapTable table)
-        => KnownColumnsByTable.GetValueOrDefault(table)
-           ?? throw new ArgumentOutOfRangeException(nameof(table), table, null);
-
-    private static HashSet<string> Fields(params string[] fields)
-        => new(fields, StringComparer.OrdinalIgnoreCase);
 }

@@ -11,7 +11,7 @@ using LegendaryExplorerCore.Packages;
 
 namespace LE1GalaxyMapEditor.ViewModels;
 
-public sealed class TableViewerViewModel : ObservableObject
+public sealed partial class TableViewerViewModel : ObservableObject
 {
     private static readonly GalaxyMapTable[] TabOrder =
     [
@@ -77,6 +77,7 @@ public sealed class TableViewerViewModel : ObservableObject
                 return;
             }
 
+            ResetFilter();
             UpdateTabSelection();
             Invalidate();
             RefreshIfNeeded();
@@ -119,18 +120,20 @@ public sealed class TableViewerViewModel : ObservableObject
             return;
         }
 
-        var snapshot = _projection.Project(SelectedTable);
+        var snapshot = _projection.Read(SelectedTable);
         // Column generation queries this value synchronously when Columns changes.
         // Publish edit availability first so writable columns are not created read-only.
         var canEdit = _canEdit();
         var editingAvailabilityChanged = IsEditingAvailable != canEdit;
         IsEditingAvailable = canEdit;
-        if (editingAvailabilityChanged || !Columns.SequenceEqual(snapshot.Columns))
+        var schemaChanged = !Columns.SequenceEqual(snapshot.Columns);
+        if (editingAvailabilityChanged || schemaChanged)
         {
             Columns = snapshot.Columns;
         }
-        Rows.ReplaceAll(snapshot.Rows.Select(row => ProjectRow(row, snapshot.Columns)));
-        _sessionRevision = snapshot.SessionRevision;
+        PublishRows(snapshot, schemaChanged);
+        _sessionRevision = snapshot.Revision;
+        ApplyFilter();
         _needsRefresh = false;
         OnPropertyChanged(nameof(RowCount));
         OnPropertyChanged(nameof(SessionRevision));
@@ -143,18 +146,15 @@ public sealed class TableViewerViewModel : ObservableObject
 
     public void RefreshIdentityEditability()
     {
-        foreach (var row in Rows)
+        for (var index = 0; index < Columns.Count; index++)
         {
-            for (var index = 0; index < Columns.Count && index < row.Cells.Count; index++)
+            var column = Columns[index];
+            if (!ValidationRepairPolicy.IsManagedIdentity(SelectedTable, column.Name)) continue;
+            foreach (var row in Rows)
             {
-                var column = Columns[index];
                 var cell = row.Cells[index];
-                var isManagedIdentity = ValidationRepairPolicy.IsManagedIdentity(row.Key.Table, column.Name);
-                var isIdentityRepair = isManagedIdentity &&
-                    _repairs.CanRepair(row.Key, cell.EffectiveModule, column.Name);
-                cell.SetIdentityState(
-                    isReadOnly: isManagedIdentity && !isIdentityRepair,
-                    isIdentityRepair: isIdentityRepair);
+                var repair = _repairs.CanRepair(row.Key, cell.EffectiveModule, column.Name);
+                cell.SetIdentityState(isReadOnly: !repair, isIdentityRepair: repair);
             }
         }
     }
@@ -198,32 +198,29 @@ public sealed class TableViewerViewModel : ObservableObject
         cell.SetValidationError(null);
     }
 
-    private TableRowViewModel ProjectRow(MergedTableRow row, IReadOnlyList<TableColumn> columns)
-        => new(
-            row.Key,
-            columns.Select(column =>
-            {
-                var cell = row.Cells[column.Name];
-                var isManagedIdentity = ValidationRepairPolicy.IsManagedIdentity(row.Key.Table, column.Name);
-                var isIdentityRepair = isManagedIdentity &&
-                    _repairs.CanRepair(row.Key, cell.EffectiveModule, column.Name);
-                return new TableCellViewModel(
-                    cell.DisplayValue,
-                    cell.EffectiveModuleTag,
-                    cell.EffectiveModuleColor,
-                    cell.IsStaged,
-                    cell.DiffersFromLowerInstance,
-                    cell.OverrideChain.Count,
-                    ResolveTlkToolTip(column, cell, cell.EffectiveModule),
-                    effectiveModule: cell.EffectiveModule,
-                    isReadOnly: isManagedIdentity && !isIdentityRepair,
-                    isIdentityRepair: isIdentityRepair);
-            }).ToArray());
+    private TableRowViewModel ProjectRow(TableProjectionService.RowSource source, IReadOnlyList<TableColumn> columns)
+    {
+        var key = source.Row.Key;
+        var module = source.Winner;
+        var lower = source.Chain.Count > 1 ? source.Chain[^2].Origin?.ModuleTag ?? GalaxyMapModule.BaseGameTag : null;
+        var cells = new TableCellViewModel[columns.Count];
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var column = columns[i];
+            var cell = source.Read(column.Name);
+            var managed = ValidationRepairPolicy.IsManagedIdentity(key.Table, column.Name);
+            var repair = managed && _repairs.CanRepair(key, module, column.Name);
+            cells[i] = new(cell.Text, module.Tag, module.Color, cell.Staged, cell.Differs,
+                source.Chain.Count, ResolveTlkToolTip(column, cell.Text, module), module, managed && !repair, repair,
+                lower, cell.Lower);
+        }
+        return new(key, cells);
+    }
 
-    private string? ResolveTlkToolTip(TableColumn column, MergedTableCell cell, GalaxyMapModule module)
+    private string? ResolveTlkToolTip(TableColumn column, string value, GalaxyMapModule module)
     {
         if (_tlk is null || !GalaxyMapStrRefSchema.IsStrRef(SelectedTable, column.Name) ||
-            !int.TryParse(cell.DisplayValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringRef) ||
+            !int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var stringRef) ||
             stringRef < 0)
         {
             return null;
@@ -233,7 +230,7 @@ public sealed class TableViewerViewModel : ObservableObject
         var lookup = _tlk.Find(locale, stringRef);
         return lookup is null
             ? $"No {locale} TLK string was found for StrRef {stringRef}."
-            : $"Effective value supplied by {Path.GetFileName(lookup.SourcePackage)}.\n\n{lookup.Text}";
+            : $"Current string from {Path.GetFileName(lookup.SourcePackage)}{(lookup.IsStaged ? " (staged)" : "")}.\n\n{lookup.Text}";
     }
 
     private void UpdateTabSelection()
@@ -266,7 +263,7 @@ public sealed class TableTabViewModel : ObservableObject
     }
 }
 
-public sealed class TableRowViewModel
+public sealed class TableRowViewModel : ObservableObject
 {
     public TableRowViewModel(GalaxyMapRowKey key, IReadOnlyList<TableCellViewModel> cells)
     {
@@ -275,7 +272,13 @@ public sealed class TableRowViewModel
     }
 
     public GalaxyMapRowKey Key { get; }
-    public IReadOnlyList<TableCellViewModel> Cells { get; }
+    public IReadOnlyList<TableCellViewModel> Cells { get; private set; }
+
+    internal void ReplaceCells(IReadOnlyList<TableCellViewModel> cells)
+    {
+        Cells = cells;
+        OnPropertyChanged(nameof(Cells));
+    }
 }
 
 public sealed class TableCellViewModel : ObservableObject
@@ -295,7 +298,9 @@ public sealed class TableCellViewModel : ObservableObject
         string? tlkToolTipText = null,
         GalaxyMapModule? effectiveModule = null,
         bool isReadOnly = false,
-        bool isIdentityRepair = false)
+        bool isIdentityRepair = false,
+        string? lowerModuleTag = null,
+        string? lowerValue = null)
     {
         DisplayValue = displayValue;
         _editValue = displayValue;
@@ -308,8 +313,12 @@ public sealed class TableCellViewModel : ObservableObject
         EffectiveModule = effectiveModule ?? GalaxyMapModule.BaseGame;
         _isReadOnly = isReadOnly;
         _isIdentityRepair = isIdentityRepair;
+        LowerModuleTag = lowerModuleTag;
+        LowerValue = lowerValue;
     }
 
+    public string? LowerModuleTag { get; }
+    public string? LowerValue { get; }
     public string DisplayValue { get; }
     public string EditValue
     {
@@ -363,12 +372,12 @@ public sealed class TableCellViewModel : ObservableObject
                 return WrapToolTip(ValidationError);
             }
 
-            var provenance = $"Effective value supplied by {EffectiveModuleTag}.";
+            var provenance = $"2DA value from {EffectiveModuleTag}.";
             var overrides = OverrideCount > 1
                 ? $" {OverrideCount} mounted instances exist for this row."
                 : string.Empty;
-            var comparison = DiffersFromLowerInstance
-                ? " This value differs from the next lower instance."
+            var comparison = LowerModuleTag is not null
+                ? $" {LowerModuleTag} below supplies “{LowerValue}”."
                 : string.Empty;
             var staged = IsStaged ? " This cell has an uncommitted change." : string.Empty;
             var repair = IsIdentityRepair
@@ -377,7 +386,7 @@ public sealed class TableCellViewModel : ObservableObject
             var cellContext = provenance + overrides + comparison + staged + repair;
             var toolTip = string.IsNullOrWhiteSpace(TlkToolTipText)
                 ? cellContext
-                : TlkToolTipText;
+                : $"{cellContext}\n\n{TlkToolTipText}";
             return WrapToolTip(toolTip);
         }
     }

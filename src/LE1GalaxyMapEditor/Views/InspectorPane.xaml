@@ -1,0 +1,385 @@
+<UserControl x:Class="LE1GalaxyMapEditor.Views.InspectorPane"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls"
+             xmlns:models="clr-namespace:LE1GalaxyMapEditor.Models">
+    <UserControl.Resources>
+        <Style x:Key="InspectorTextBoxStyle" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+            <Setter Property="Background" Value="{StaticResource InputBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource BorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="ToolTip" Value="{Binding ToolTipText}" />
+            <Setter Property="ToolTipService.ShowDuration" Value="30000" />
+            <Style.Triggers>
+                <Trigger Property="IsReadOnly" Value="True">
+                    <Setter Property="Foreground" Value="#A4B7CB" />
+                    <Setter Property="Background" Value="#0F1926" />
+                    <Setter Property="BorderBrush" Value="#202E39" />
+                    <Setter Property="Cursor" Value="Arrow" />
+                </Trigger>
+                <DataTrigger Binding="{Binding HasError}" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource DangerBrush}" />
+                </DataTrigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="InspectorCheckboxStyle" TargetType="CheckBox" BasedOn="{StaticResource {x:Type CheckBox}}">
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <Style x:Key="InspectorActionButtonStyle" TargetType="Button" BasedOn="{StaticResource ChromeButtonStyle}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="9,7" />
+            <Setter Property="Margin" Value="0,3,0,0" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsPrimary}" Value="True">
+                    <Setter Property="Background" Value="#17384A" />
+                    <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsDestructive}" Value="True">
+                    <Setter Property="Background" Value="#351A20" />
+                    <Setter Property="BorderBrush" Value="#71313D" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style TargetType="Button" x:Key="SummaryLink" BasedOn="{StaticResource QuietButtonStyle}">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="9,7"/>
+            <Setter Property="ToolTip" Value="Open this 2DA table"/>
+        </Style>
+        <Style x:Key="RuleButton" TargetType="Button" BasedOn="{StaticResource ChromeButtonStyle}">
+            <Setter Property="Margin" Value="3,0,0,0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Padding" Value="4,5"/>
+        </Style>
+        <DataTemplate x:Key="FieldEditor">
+            <Grid Margin="0,2" MinHeight="26">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="0.95*" MaxWidth="155" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text="{Binding DisplayName}"
+                           Foreground="{StaticResource MutedTextBrush}"
+                           VerticalAlignment="Center"
+                           Margin="0,0,8,0"
+                           TextWrapping="Wrap"
+                           ToolTip="{Binding ToolTipText}"
+                           ToolTipService.ShowDuration="30000">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="FontWeight" Value="Normal" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsMain}" Value="True">
+                                    <Setter Property="Foreground" Value="#BDD0DD" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Grid Grid.Column="1">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBox Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"
+                             IsReadOnly="{Binding IsReadOnly}" PreviewKeyDown="InspectorField_OnPreviewKeyDown"
+                             Style="{StaticResource InspectorTextBoxStyle}"
+                             Visibility="{Binding IsTextEditor, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    <Button Grid.Column="1" Width="28" Margin="4,0,0,0" Padding="3" Click="ColorField_OnClick"
+                            ToolTip="Open colour wheel" IsEnabled="{Binding IsEditable}"
+                            Visibility="{Binding IsColorEditor, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <Border Width="15" Height="15" Background="{Binding ColorPreview}" BorderBrush="#8AA0AE" BorderThickness="1"/>
+                    </Button>
+                    <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding IsEditable}" ToolTip="{Binding ToolTipText}" ToolTipService.ShowDuration="30000"
+                              Style="{StaticResource InspectorCheckboxStyle}" Visibility="{Binding IsCheckboxEditor, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    <ComboBox FontFamily="Segoe UI" ItemsSource="{Binding Options}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedOption, Mode=TwoWay}"
+                              IsEnabled="{Binding IsEditable}" ToolTip="{Binding ToolTipText}" ToolTipService.ShowDuration="30000"
+                              Visibility="{Binding IsDropdownEditor, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    <Button Grid.Column="2" Margin="4,0,0,0" Padding="7,3" Content="Browse" Click="BrowseImages"
+                            ToolTip="Browse preview images by index or DLC" AutomationProperties.Name="Browse preview images"
+                            Visibility="{Binding IsImageIndex, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                    <controls:StrRefLookupControl Grid.Column="2" Margin="4,0,0,0"
+                                                  Presentation="{Binding StrRefLookup}"
+                                                  StringRefText="{Binding Value}"
+                                                  Editor="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                  Visibility="{Binding IsStrRef, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                </Grid>
+            </Grid>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid Background="{StaticResource MapPanel}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" Visibility="{Binding Inspector.HasRow, Converter={StaticResource InverseBooleanToVisibilityConverter}}">
+            <StackPanel Margin="18,17">
+                <TextBlock Text="Workspace" Style="{StaticResource SectionTitle}"/>
+                <TextBlock FontFamily="{StaticResource HeaderFont}" Text="The Milky Way" FontWeight="Normal" FontSize="19" Margin="0,8,0,4"/>
+                <TextBlock Text="Select a marker to inspect it. Double-click to open a cluster, system or planet." Foreground="{StaticResource MutedTextBrush}" TextWrapping="Wrap"/>
+                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,1" Margin="0,20,0,0" Padding="0,16">
+                    <StackPanel>
+                        <TextBlock Text="Merged 2DA tables" Style="{StaticResource SectionTitle}" Margin="0,0,0,8"/>
+                        <Button Style="{StaticResource SummaryLink}" Tag="{x:Static models:GalaxyMapTable.Cluster}" Click="Table_OnClick">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" Text="{Binding Document.Clusters.Count}" />
+                                <TextBlock Text="Clusters"/>
+                            </DockPanel>
+                        </Button>
+                        <Button Style="{StaticResource SummaryLink}" Tag="{x:Static models:GalaxyMapTable.System}" Click="Table_OnClick">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" Text="{Binding Document.Systems.Count}" />
+                                <TextBlock Text="Systems"/>
+                            </DockPanel>
+                        </Button>
+                        <Button Style="{StaticResource SummaryLink}" Tag="{x:Static models:GalaxyMapTable.Planet}" Click="Table_OnClick">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" Text="{Binding Document.Planets.Count}" />
+                                <TextBlock Text="Planets &amp; objects"/>
+                            </DockPanel>
+                        </Button>
+                        <Button Style="{StaticResource SummaryLink}" Tag="{x:Static models:GalaxyMapTable.Relay}" Click="Table_OnClick">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" Text="{Binding Document.Relays.Count}" />
+                                <TextBlock Text="Relays"/>
+                            </DockPanel>
+                        </Button>
+                        <Button Style="{StaticResource SummaryLink}" Tag="{x:Static models:GalaxyMapTable.PlotPlanet}" Click="Table_OnClick">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" Text="{Binding Document.PlotPlanets.Count}" />
+                                <TextBlock Text="PlotPlanet"/>
+                            </DockPanel>
+                        </Button>
+                        <Button Style="{StaticResource SummaryLink}" Tag="{x:Static models:GalaxyMapTable.Map}" Click="Table_OnClick">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Foreground="{StaticResource AccentBrush}" Text="{Binding Document.Maps.Count}" />
+                                <TextBlock Text="Maps"/>
+                            </DockPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="Map controls" Style="{StaticResource SectionTitle}" Margin="0,18,0,10"/>
+                <DockPanel Margin="0,4">
+                    <TextBlock DockPanel.Dock="Right" Text="Ctrl + K" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBlock Text="Find anything"/>
+                </DockPanel>
+                <DockPanel Margin="0,4">
+                    <TextBlock DockPanel.Dock="Right" Text="Wheel" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBlock Text="Zoom"/>
+                </DockPanel>
+                <DockPanel Margin="0,4">
+                    <TextBlock DockPanel.Dock="Right" Text="Drag empty space" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBlock Text="Pan"/>
+                </DockPanel>
+                <DockPanel Margin="0,4">
+                    <TextBlock DockPanel.Dock="Right" Text="Shift + drag" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBlock Text="Move marker"/>
+                </DockPanel>
+                <DockPanel Margin="0,4">
+                    <TextBlock DockPanel.Dock="Right" Text="Right-click" Foreground="{StaticResource MutedTextBrush}"/>
+                    <TextBlock Text="Add object"/>
+                </DockPanel>
+            </StackPanel>
+        </ScrollViewer>
+        <Grid Visibility="{Binding Inspector.HasRow, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <StackPanel Margin="15,12,15,0">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Click="Table_OnClick" Content="2DA  ↗" Padding="8,4" ToolTip="Jump to this row in the effective table (Ctrl+J)"/>
+                    <TextBlock Text="Inspector" Style="{StaticResource SectionTitle}"/>
+                </DockPanel>
+                <TextBlock FontFamily="{StaticResource HeaderFont}" Text="{Binding Inspector.Title}" FontSize="17" FontWeight="Normal" Margin="0,3" TextWrapping="Wrap" ToolTip="{Binding Inspector.Title}"/>
+                <controls:SmallCaption Text="{Binding Inspector.Subtitle}" Foreground="{StaticResource MutedTextBrush}" FontSize="12" Wrap="True" ToolTip="{Binding Inspector.Subtitle}"/>
+                <ItemsControl ItemsSource="{Binding RowInstanceTabs}"
+                              Margin="0,9,0,0"
+                              Visibility="{Binding HasMultipleRowInstances, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Command="{Binding SelectCommand}"
+                                    Style="{StaticResource ChromeButtonStyle}"
+                                    Padding="7,4"
+                                    Margin="0,0,5,4"
+                                    ToolTip="{Binding Detail}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Ellipse Width="7" Height="7" Fill="{Binding Color, Converter={StaticResource ModuleColorBrushConverter}}" Margin="0,0,5,0" />
+                                    <controls:SmallCaption Text="{Binding Label}" Foreground="{StaticResource TextBrush}" MaxWidth="224" FontSize="11.5" Wrap="True" />
+                                    <TextBlock Text=" ✓" Foreground="{StaticResource AccentBrush}" FontSize="11"
+                                               Visibility="{Binding IsSelected, Converter={StaticResource BooleanToVisibilityConverter}}" />
+                                </StackPanel>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Click="Designer_Click" Margin="0,10,0,0" Padding="1" HorizontalContentAlignment="Stretch"
+                        AutomationProperties.Name="Open Planet Designer"
+                        Visibility="{Binding CanDesignInspectedPlanet, FallbackValue=Collapsed, Converter={StaticResource BooleanToVisibilityConverter}}"
+                        Style="{StaticResource PrimaryButtonStyle}">
+                    <DockPanel>
+                        <Image Width="96" Height="54" Source="{Binding SelectedNode.HorizonPreview}" RenderOptions.BitmapScalingMode="HighQuality">
+                            <Image.Style>
+                                <Style TargetType="Image">
+                                    <Style.Triggers>
+                                        <Trigger Property="Source" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></Trigger>
+                                        <DataTrigger Binding="{Binding IsInspectingLowerLayer}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Image.Style>
+                        </Image>
+                        <TextBlock DockPanel.Dock="Right" Text="&#xE76C;" FontFamily="{StaticResource SymbolFont}" FontSize="12"
+                                   Foreground="{StaticResource AccentBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="Open Planet Designer" TextWrapping="Wrap" TextAlignment="Center" Margin="5,7"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </Button>
+                <Button x:Name="ArtworkButton" Click="ShowArtwork" Margin="0,6,0,0" Padding="1"
+                        Visibility="Collapsed" HorizontalContentAlignment="Stretch"
+                        ToolTipService.ShowOnDisabled="True" Style="{StaticResource ChromeButtonStyle}">
+                    <DockPanel>
+                        <Image x:Name="Artwork" Width="96" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <TextBlock x:Name="ExpandIcon" DockPanel.Dock="Right" Text="&#xE740;" FontFamily="{StaticResource SymbolFont}"
+                                   Foreground="{StaticResource AccentBrush}" Margin="6,0,12,0" VerticalAlignment="Center"/>
+                        <StackPanel VerticalAlignment="Center" Margin="12,4,0,4">
+                            <TextBlock x:Name="ArtworkTitle" Text="Preview image"/>
+                            <controls:SmallCaption x:Name="ArtworkCaption" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Button>
+                <Popup x:Name="ArtworkPopup" PlacementTarget="{Binding ElementName=ArtworkButton}" Placement="Left"
+                       HorizontalOffset="-7" StaysOpen="False" AllowsTransparency="True">
+                    <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource MapLine}" BorderThickness="1"
+                            MouseLeftButtonUp="HideArtwork" Cursor="Hand">
+                        <StackPanel>
+                            <Image x:Name="LargeArtwork" MaxWidth="540" MaxHeight="300" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                            <TextBlock x:Name="ImageResource" Margin="12,8" TextWrapping="Wrap" MaxWidth="510"
+                                       FontFamily="Segoe UI" Foreground="{StaticResource SecondaryBrush}"/>
+                        </StackPanel>
+                    </Border>
+                </Popup>
+            </StackPanel>
+            <controls:SearchBox x:Name="Search" Grid.Row="1" Margin="14,10,14,4" Hint="Filter properties and actions"
+                                Text="{Binding Inspector.Filter, UpdateSourceTrigger=PropertyChanged}" TextChanged="Search_Changed"/>
+            <ScrollViewer Grid.Row="2" x:Name="InspectorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl x:Name="Sections" ItemsSource="{Binding Inspector.VisibleSections}" Margin="13,6">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Expander Style="{StaticResource WorkspaceExpander}" IsExpanded="{Binding IsExpanded, Mode=TwoWay}" Margin="0,0,0,5" Foreground="{StaticResource TextBrush}">
+                                <Expander.Header>
+                                    <TextBlock Text="{Binding Title}" FontFamily="{StaticResource HeaderFont}" FontSize="11" Foreground="{StaticResource AccentBrush}"
+                                               ToolTip="{Binding Detail}" TextWrapping="Wrap"/>
+                                </Expander.Header>
+                                <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="2,3,2,10">
+                                    <StackPanel>
+                                        <ItemsControl ItemsSource="{Binding EditorFields}" ItemTemplate="{StaticResource FieldEditor}"/>
+                                        <ItemsControl ItemsSource="{Binding Rules}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Grid Margin="0,3" ToolTip="{Binding Description}">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="80"/>
+                                                            <ColumnDefinition Width="80"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Label}" Foreground="{StaticResource SecondaryBrush}" />
+                                                            <TextBlock Text="Custom" Foreground="{StaticResource WarningBrush}" FontSize="11.5">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding Current}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Command="{Binding SetAlways}" Content="{Binding AlwaysLabel}" ToolTip="Always   ·   1 / 974 / 1">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource RuleButton}">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Current}" Value="True">
+                                                                            <Setter Property="Background" Value="{StaticResource AccentDimBrush}"/>
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                        <Button Grid.Column="2" Command="{Binding SetNever}" Content="{Binding NeverLabel}" ToolTip="Never   ·   1 / 975 / 1">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource RuleButton}">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Current}" Value="False">
+                                                                            <Setter Property="Background" Value="#4A2B1B"/>
+                                                                            <Setter Property="BorderBrush" Value="{StaticResource WarningBrush}"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <Expander Visibility="{Binding HasRules, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                                  IsExpanded="{Binding HasCustomRules, Mode=OneTime}" Margin="0,4,0,0"
+                                                  Style="{StaticResource WorkspaceExpander}">
+                                            <Expander.Header>
+                                                <TextBlock Text="Edit individual conditions" Foreground="{StaticResource SecondaryBrush}"/>
+                                            </Expander.Header>
+                                            <ItemsControl ItemsSource="{Binding RuleFields}" ItemTemplate="{StaticResource FieldEditor}"/>
+                                        </Expander>
+                                        <ItemsControl ItemsSource="{Binding Actions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Command="{Binding Command}"
+                                                            Style="{StaticResource InspectorActionButtonStyle}"
+                                                            ToolTip="{Binding Detail}">
+                                                        <StackPanel HorizontalAlignment="Stretch">
+                                                            <TextBlock Text="{Binding Label}"
+                                                                       HorizontalAlignment="Stretch"
+                                                                       TextAlignment="Left"
+                                                                       TextWrapping="Wrap" />
+                                                            <TextBlock Text="{Binding Detail}"
+                                                                       Foreground="{StaticResource MutedTextBrush}"
+                                                                       FontSize="11"
+                                                                       HorizontalAlignment="Stretch"
+                                                                       TextAlignment="Left"
+                                                                       TextWrapping="Wrap"
+                                                                       Margin="0,2,0,0" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </Expander>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+            <TextBlock Grid.Row="2" Margin="18" Text="No matching properties" Foreground="{StaticResource MutedTextBrush}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ElementName=Sections, Path=HasItems}" Value="False">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </Grid>
+    </Grid>
+</UserControl>

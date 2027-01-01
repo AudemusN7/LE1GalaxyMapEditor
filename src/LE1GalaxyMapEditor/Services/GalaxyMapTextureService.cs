@@ -1,10 +1,9 @@
-using System.Globalization;
 using System.IO;
-using System.Text.RegularExpressions;
 using System.Diagnostics;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using LE1GalaxyMapEditor.Models;
+using LE1GalaxyMapEditor.Rendering;
 
 namespace LE1GalaxyMapEditor.Services;
 
@@ -12,16 +11,19 @@ namespace LE1GalaxyMapEditor.Services;
 /// Resolves the texture names used by the galaxy-map CSV and decodes the game
 /// textures without applying any source alpha channel.
 /// </summary>
-public sealed partial class GalaxyMapTextureService
+public sealed class GalaxyMapTextureService
 {
     public const string GalaxyTextureReference = "BIOA_GalaxyMap_T.galaxy";
-    public const string SystemTextureReference = "BIOA_GalaxyMap_T.stars01";
+    public const string SystemTextureReference = "BIOA_GLO_00_A_Opening_FlyBy_T.stars01";
     private const int MaximumCachedTextures = 6;
-    private static IReadOnlySet<string> SupportedImageExtensions { get; } =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff"
-        };
+    private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tif", ".tiff"];
+    internal static string ImageFilter { get; } = CreateImageFilter();
+
+    private static string CreateImageFilter()
+    {
+        var patterns = string.Join(";", ImageExtensions.Select(ext => "*" + ext));
+        return $"Image files ({patterns})|{patterns}|All files (*.*)|*.*";
+    }
 
     private readonly Action<string, TimeSpan>? _decodeObserver;
     private readonly Dictionary<string, CacheEntry> _cache =
@@ -29,8 +31,7 @@ public sealed partial class GalaxyMapTextureService
     private readonly LinkedList<string> _leastRecentlyUsed = [];
     private readonly object _cacheLock = new();
     private readonly PccGalaxyMapTextureService _packageTextures = new();
-    private readonly Dictionary<string, PackageTextureData> _packageDataCache =
-        new(StringComparer.OrdinalIgnoreCase);
+    private readonly PreviewTextureCache _packageDataCache = new(128 * 1024 * 1024);
 
     public GalaxyMapTextureService()
     {
@@ -39,15 +40,6 @@ public sealed partial class GalaxyMapTextureService
     internal GalaxyMapTextureService(Action<string, TimeSpan> decodeObserver)
     {
         _decodeObserver = decodeObserver ?? throw new ArgumentNullException(nameof(decodeObserver));
-    }
-
-    /// <summary>
-    /// Retained for source compatibility with legacy callers. Vanilla textures
-    /// are package-backed; the directory is no longer used for map assets.
-    /// </summary>
-    public GalaxyMapTextureService(string textureDirectory)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(textureDirectory);
     }
 
     public BitmapSource? GetGalaxyTexture() => GetPackageTexture([], GalaxyTextureReference);
@@ -70,9 +62,6 @@ public sealed partial class GalaxyMapTextureService
         return fullPath is null ? null : LoadFileTexture(fullPath);
     }
 
-    public BitmapSource? GetPackageTexture(GalaxyMapModule module, string? inMemoryReference)
-        => GetPackageTexture([module], inMemoryReference);
-
     public BitmapSource? GetPackageTexture(
         IEnumerable<GalaxyMapModule> modules,
         string? inMemoryReference)
@@ -84,28 +73,36 @@ public sealed partial class GalaxyMapTextureService
             return null;
         }
         var cacheKey = PackageCacheKey(resolved);
-        return LoadCached(cacheKey, () =>
+        return LoadCachedBitmap(cacheKey, () =>
         {
-            var png = _packageTextures.DecodePng(resolved);
-            return png is null ? null : new MemoryStream(png, writable: false);
+            var started = Stopwatch.GetTimestamp();
+            if (!_packageTextures.DecodePixels([resolved]).TryGetValue(resolved, out var pixels))
+                return null;
+
+            // Bgr32 ignores the alpha byte, matching the opaque galaxy map.
+            var image = BitmapSource.Create(pixels.Width, pixels.Height, 96, 96,
+                PixelFormats.Bgr32, null, pixels.Bgra, checked(pixels.Width * 4));
+            image.Freeze();
+            _decodeObserver?.Invoke(cacheKey, Stopwatch.GetElapsedTime(started));
+            return image;
         });
     }
 
-    public PackageTextureData? GetPackageTextureData(
+    public PackageTextureData? GetPreviewTextureData(
         IEnumerable<GalaxyMapModule> modules,
         string? inMemoryReference)
-    {
-        if (string.IsNullOrWhiteSpace(inMemoryReference))
-        {
-            return null;
-        }
-        return GetPackageTextureData(modules, [inMemoryReference])
-            .GetValueOrDefault(inMemoryReference);
-    }
+        => string.IsNullOrWhiteSpace(inMemoryReference) ? null :
+            GetPreviewTextureData(modules, [inMemoryReference]).GetValueOrDefault(inMemoryReference.Trim());
 
-    public IReadOnlyDictionary<string, PackageTextureData> GetPackageTextureData(
+    public IReadOnlyDictionary<string, PackageTextureData> GetPreviewTextureData(
         IEnumerable<GalaxyMapModule> modules,
         IEnumerable<string> inMemoryReferences)
+        => GetMaterialTextures(modules, inMemoryReferences, preferMips: false);
+
+    public IReadOnlyDictionary<string, PackageTextureData> GetMaterialTextures(
+        IEnumerable<GalaxyMapModule> modules,
+        IEnumerable<string> inMemoryReferences,
+        bool preferMips = true)
     {
         ArgumentNullException.ThrowIfNull(modules);
         ArgumentNullException.ThrowIfNull(inMemoryReferences);
@@ -115,67 +112,40 @@ public sealed partial class GalaxyMapTextureService
             .Select(reference => reference.Trim())
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-        var resolvedByReference = references
-            .Select(reference => (Reference: reference, Texture: _packageTextures.Resolve(moduleList, reference)))
-            .Where(item => item.Texture is not null)
-            .ToDictionary(
-                item => item.Reference,
-                item => item.Texture!,
-                StringComparer.OrdinalIgnoreCase);
         var result = new Dictionary<string, PackageTextureData>(StringComparer.OrdinalIgnoreCase);
-        var missing = new List<PackageTextureReference>();
-        foreach (var (reference, texture) in resolvedByReference)
+        var missing = new Dictionary<PackageTextureReference, List<string>>();
+        foreach (var reference in references)
         {
-            var cacheKey = PackageCacheKey(texture);
-            lock (_cacheLock)
+            var texture = _packageTextures.Resolve(moduleList, reference);
+            if (texture is null)
+                continue;
+            var cacheKey = GetKey(texture);
+            if (_packageDataCache.Find(cacheKey) is { } cached)
             {
-                if (_packageDataCache.TryGetValue(cacheKey, out var cached))
-                {
-                    result[reference] = cached;
-                    continue;
-                }
-            }
-            missing.Add(texture);
-        }
-
-        var decoded = _packageTextures.DecodePng(missing);
-        foreach (var texture in missing.Distinct())
-        {
-            if (!decoded.TryGetValue(texture, out var contents))
-            {
+                result[reference] = cached;
                 continue;
             }
-            var cacheKey = PackageCacheKey(texture);
-            var data = new PackageTextureData(cacheKey, contents);
-            lock (_cacheLock)
-            {
-                if (_packageDataCache.Count >= 32)
-                {
-                    _packageDataCache.Clear();
-                }
-                _packageDataCache[cacheKey] = data;
-            }
+            if (!missing.TryGetValue(texture, out var aliases))
+                missing[texture] = aliases = [];
+            aliases.Add(reference);
         }
 
-        foreach (var (reference, texture) in resolvedByReference)
+        if (missing.Count == 0)
+            return result;
+
+        foreach (var (texture, pixels) in _packageTextures.DecodePixels(missing.Keys, preferMips))
         {
-            var cacheKey = PackageCacheKey(texture);
-            lock (_cacheLock)
-            {
-                if (_packageDataCache.TryGetValue(cacheKey, out var data))
-                {
-                    result[reference] = data;
-                }
-            }
+            var data = new PackageTextureData(GetKey(texture), pixels.Bgra, pixels.Width, pixels.Height, pixels.Mips);
+            // A request can exceed the cache budget or have several aliases per export.
+            _packageDataCache.Store(data);
+            foreach (var reference in missing[texture])
+                result[reference] = data;
         }
         return result;
+
+        string GetKey(PackageTextureReference texture) =>
+            (preferMips ? "material:" : "bgra:") + PackageCacheKey(texture);
     }
-
-    public IReadOnlyList<PackageTextureReference> GetPackageTextureOptions(GalaxyMapModule module)
-        => _packageTextures.Enumerate(module);
-
-    public IReadOnlyList<PackageTextureReference> GetPackageTextureOptions(IEnumerable<GalaxyMapModule> modules)
-        => _packageTextures.Enumerate(modules);
 
     public IReadOnlyList<PackageTextureReference> GetPlanetPackageTextureOptions(
         IEnumerable<GalaxyMapModule> modules,
@@ -224,7 +194,7 @@ public sealed partial class GalaxyMapTextureService
 
     internal static bool IsSupportedImagePath(string path)
         => !string.IsNullOrWhiteSpace(path) &&
-           SupportedImageExtensions.Contains(Path.GetExtension(path));
+           ImageExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
     public static string? ResolveModuleTexturePath(GalaxyMapModule module, string relativePath)
     {
@@ -238,42 +208,6 @@ public sealed partial class GalaxyMapTextureService
         return fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
             ? fullPath
             : null;
-    }
-
-    public static string? ResolveClusterAssetName(string? backgroundReference)
-    {
-        if (string.IsNullOrWhiteSpace(backgroundReference))
-        {
-            return null;
-        }
-
-        var value = backgroundReference.Trim();
-        if (value.Contains('/') || value.Contains('\\'))
-        {
-            return null;
-        }
-
-        if (value.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
-            value.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
-        {
-            value = value[..^4];
-        }
-        else if (value.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase))
-        {
-            value = value[..^5];
-        }
-
-        var finalDot = value.LastIndexOf('.');
-        var objectName = finalDot >= 0 ? value[(finalDot + 1)..] : value;
-        var match = ClusterAssetPattern().Match(objectName);
-        if (!match.Success ||
-            !int.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) ||
-            number is < 1 or > 99)
-        {
-            return null;
-        }
-
-        return $"Cluster{number:00}.jpg";
     }
 
     private BitmapSource? LoadFileTexture(string fullPath)
@@ -298,6 +232,9 @@ public sealed partial class GalaxyMapTextureService
     }
 
     private BitmapSource? LoadCached(string cacheKey, Func<Stream?> openStream)
+        => LoadCachedBitmap(cacheKey, () => DecodeTexture(openStream, cacheKey));
+
+    private BitmapSource? LoadCachedBitmap(string cacheKey, Func<BitmapSource?> decode)
     {
         lock (_cacheLock)
         {
@@ -307,7 +244,7 @@ public sealed partial class GalaxyMapTextureService
             }
         }
 
-        var texture = DecodeTexture(openStream, cacheKey);
+        var texture = decode();
         if (texture is null)
         {
             return null;
@@ -389,9 +326,52 @@ public sealed partial class GalaxyMapTextureService
         => new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     private sealed record CacheEntry(BitmapSource Texture, LinkedListNode<string> Node);
-
-    [GeneratedRegex("^Cluster([0-9]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ClusterAssetPattern();
 }
 
-public sealed record PackageTextureData(string CacheKey, byte[] Contents);
+public sealed record PackageTextureData(
+    string CacheKey, byte[] Contents, int BgraWidth = 0, int BgraHeight = 0, PlanetMipChain? NativeMips = null)
+{
+    public long ByteCount => NativeMips?.ByteCount ?? Contents.LongLength;
+    public PlanetPreviewTextureSource ToPreviewSource() => new(CacheKey, Contents, BgraWidth, BgraHeight, NativeMips);
+}
+
+/// <summary>Byte-budgeted preview cache shared between warm-up and the designer.</summary>
+internal sealed class PreviewTextureCache(long budget)
+{
+    private readonly Dictionary<string, LinkedListNode<PackageTextureData>> _entries =
+        new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<PackageTextureData> _recent = [];
+    private long _bytes;
+
+    public PackageTextureData? Find(string key)
+    {
+        lock (_entries)
+        {
+            if (!_entries.TryGetValue(key, out var node))
+                return null;
+            _recent.Remove(node);
+            _recent.AddFirst(node);
+            return node.Value;
+        }
+    }
+
+    public void Store(PackageTextureData texture)
+    {
+        var length = texture.ByteCount;
+        if (length > budget)
+            return;
+        lock (_entries)
+        {
+            if (_entries.ContainsKey(texture.CacheKey))
+                return;
+            while (_bytes + length > budget && _recent.Last is { } oldest)
+            {
+                _recent.RemoveLast();
+                _entries.Remove(oldest.Value.CacheKey);
+                _bytes -= oldest.Value.ByteCount;
+            }
+            _entries.Add(texture.CacheKey, _recent.AddFirst(texture));
+            _bytes += length;
+        }
+    }
+}

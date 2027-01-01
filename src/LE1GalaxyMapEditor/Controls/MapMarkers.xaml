@@ -1,0 +1,80 @@
+<ItemsControl x:Class="LE1GalaxyMapEditor.Controls.MapMarkers"
+              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+              xmlns:controls="clr-namespace:LE1GalaxyMapEditor.Controls">
+    <ItemsControl.ItemsPanel>
+        <ItemsPanelTemplate>
+            <controls:NormalizedCanvas />
+        </ItemsPanelTemplate>
+    </ItemsControl.ItemsPanel>
+    <ItemsControl.ItemContainerStyle>
+        <Style TargetType="controls:MapMarker">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="controls:MapMarker" />
+                </Setter.Value>
+            </Setter>
+            <Setter Property="controls:NormalizedCanvas.X" Value="{Binding Item.X}" />
+            <Setter Property="controls:NormalizedCanvas.Y" Value="{Binding Item.Y}" />
+            <Setter Property="Title" Value="{Binding DisplayName}" />
+            <Setter Property="Detail">
+                <Setter.Value>
+                    <MultiBinding StringFormat="{}#{1} · {0}">
+                        <Binding Path="ModuleCaption" />
+                        <Binding Path="Item.RowId" />
+                    </MultiBinding>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="SourceColor" Value="{Binding ModuleColor}" />
+            <Setter Property="IsSelected" Value="{Binding IsSelected}" />
+            <Setter Property="Command" Value="{Binding DataContext.SelectCommand, RelativeSource={RelativeSource AncestorType=controls:MapMarkers}}" />
+            <Setter Property="CommandParameter" Value="{Binding}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+            <Setter Property="ContextMenu" Value="{Binding MarkerMenu, RelativeSource={RelativeSource AncestorType=controls:MapMarkers}}" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="450" />
+            <Setter Property="ToolTip">
+                <Setter.Value>
+                    <ToolTip DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                        <StackPanel>
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding ToolTipText}" Foreground="{StaticResource MutedTextBrush}" />
+                            <TextBlock Margin="0,4,0,0" Foreground="{StaticResource AccentBrush}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="{Binding SystemMapToolTip}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ItemType}" Value="Cluster">
+                                                <Setter Property="Text" Value="Double-click to open cluster" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ItemType}" Value="System">
+                                                <Setter Property="Text" Value="Double-click to open system" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </ToolTip>
+                </Setter.Value>
+            </Setter>
+            <EventSetter Event="MouseDoubleClick" Handler="OpenMarker" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ItemType}" Value="System">
+                    <Setter Property="SourceScale" Value="{Binding Item.Scale}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ItemType}" Value="Planet">
+                    <Setter Property="SourceScale" Value="{Binding Item.Scale}" />
+                    <Setter Property="Kind" Value="{Binding Item.VisualKind}" />
+                    <Setter Property="Thumbnail" Value="{Binding PlanetThumbnail}" />
+                </DataTrigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Panel.ZIndex" Value="1" />
+                </Trigger>
+                <Trigger Property="IsSelected" Value="True">
+                    <Setter Property="Panel.ZIndex" Value="2" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </ItemsControl.ItemContainerStyle>
+</ItemsControl>

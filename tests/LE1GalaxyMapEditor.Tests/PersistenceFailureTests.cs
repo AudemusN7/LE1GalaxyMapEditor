@@ -17,7 +17,7 @@ internal static partial class PersistenceSafetyTests
         {
             var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(TextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
 
             True(viewModel.LoadBuiltIn(), "BASEGAME loads");
@@ -90,7 +90,7 @@ internal static partial class PersistenceSafetyTests
         {
             using var viewModel = new MainViewModel(
                 new CsvGalaxyMapLoader(),
-                new GalaxyMapTextureService(TextureDirectory()),
+                new GalaxyMapTextureService(),
                 new GalaxyMapWorkspaceStore(Path.Combine(parent, "workspace.json")));
             True(viewModel.LoadBuiltIn(), "BASEGAME loads for partial-commit presentation coverage");
             True(viewModel.CreateModule(

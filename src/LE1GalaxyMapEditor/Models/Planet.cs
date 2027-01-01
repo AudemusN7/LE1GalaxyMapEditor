@@ -21,15 +21,10 @@ public enum PlanetCreationTemplate
     AnomalyOrShip
 }
 
-public sealed class Planet : GalaxyMapRow
+public sealed class Planet : GalaxyMapMarker
 {
-    private string _label = string.Empty;
     private int _systemRowId;
     private GalaxySystem? _system;
-    private double _x;
-    private double _y;
-    private int _name;
-    private string _nameText = string.Empty;
     private int _activeWorld;
     private int? _description;
     private int? _buttonLabel;
@@ -46,48 +41,8 @@ public sealed class Planet : GalaxyMapRow
 
     public override GalaxyMapTable Table => GalaxyMapTable.Planet;
 
-    public string Label
-    {
-        get => _label;
-        set
-        {
-            if (SetProperty(ref _label, value))
-            {
-                OnPropertyChanged(nameof(DisplayName));
-                OnPropertyChanged(nameof(VisualKind));
-            }
-        }
-    }
-
     public int SystemRowId { get => _systemRowId; set => SetProperty(ref _systemRowId, value); }
     public GalaxySystem? System { get => _system; internal set => SetProperty(ref _system, value); }
-    public double X { get => _x; set => SetProperty(ref _x, value); }
-    public double Y { get => _y; set => SetProperty(ref _y, value); }
-
-    public int Name
-    {
-        get => _name;
-        set
-        {
-            if (SetProperty(ref _name, value))
-            {
-                OnPropertyChanged(nameof(DisplayName));
-            }
-        }
-    }
-
-    public string NameText
-    {
-        get => _nameText;
-        set
-        {
-            if (SetProperty(ref _nameText, value))
-            {
-                OnPropertyChanged(nameof(DisplayName));
-                OnPropertyChanged(nameof(VisualKind));
-            }
-        }
-    }
 
     public int ActiveWorld { get => _activeWorld; set => SetProperty(ref _activeWorld, value); }
     public int? Description { get => _description; set => SetProperty(ref _description, value); }
@@ -130,7 +85,12 @@ public sealed class Planet : GalaxyMapRow
     public int? ImageIndex { get => _imageIndex; set => SetProperty(ref _imageIndex, value); }
     public PlotPlanetEntry? PlotPlanet { get => _plotPlanet; internal set => SetProperty(ref _plotPlanet, value); }
 
-    public string DisplayName => FirstUseful(NameText, Label, Name.ToString(), $"Planet {RowId}");
+    protected override void OnMarkerTextChanged()
+    {
+        base.OnMarkerTextChanged();
+        OnPropertyChanged(nameof(VisualKind));
+    }
+
     public bool IsAsteroidBelt => OrbitRing == 2;
 
     public PlanetVisualKind VisualKind

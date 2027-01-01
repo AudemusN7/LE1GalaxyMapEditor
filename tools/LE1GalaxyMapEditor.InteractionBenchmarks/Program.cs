@@ -18,16 +18,24 @@ internal static class Program
     private const int Iterations = 20;
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         using var temporaryDirectory = new TemporaryDirectory();
-        var application = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        var application = new App(launchEditor: false) { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         application.InitializeComponent();
 
-        var textureRoot = Path.Combine(AppContext.BaseDirectory, "resources", "textures");
+        // App.OnStartup is not called in this headless harness. Initialise Core
+        // here so we actually exercise the editor's cached map texture path.
+        LegendaryExplorerCoreService.Initialize(TaskScheduler.Default);
+        var textures = new GalaxyMapTextureService();
+        if (args.Contains("--textures"))
+        {
+            MeasureTextures(textures);
+            return;
+        }
         var viewModel = new MainViewModel(
             new CsvGalaxyMapLoader(),
-            new GalaxyMapTextureService(textureRoot),
+            textures,
             new GalaxyMapWorkspaceStore(Path.Combine(temporaryDirectory.Path, "workspace.json")),
             (_, modules) => modules.Single(module => !module.IsReadOnly));
         Require(viewModel.LoadBuiltIn(), "BASEGAME failed to load.");
@@ -39,6 +47,9 @@ internal static class Program
             Reservations()), "Benchmark module could not be created.");
 
         Console.WriteLine("LE1 Galaxy Map Editor interaction measurement gates");
+        Console.WriteLine($"Galaxy texture: {textures.GetGalaxyTexture()?.PixelWidth.ToString() ?? "unavailable"}");
+        foreach (var diagnostic in textures.PackageTextureDiagnostics)
+            Console.WriteLine(diagnostic);
         Console.WriteLine($"Runtime: {Environment.Version}; process: {(Environment.Is64BitProcess ? "x64" : "x86")}");
         Console.WriteLine("Timings are observational baselines, not pass/fail thresholds.\n");
 
@@ -46,6 +57,30 @@ internal static class Program
         MeasureStructuralRefresh(viewModel);
         MeasureTableProjection(viewModel);
         MeasureDeferredValidation(viewModel);
+    }
+
+    private static void MeasureTextures(GalaxyMapTextureService textures)
+    {
+        var references = PlanetAppearanceSchema.Properties.SelectMany(property => property.TextureOptions ?? [])
+            .Append("BIOA_GXM10_T.GXM_CoronaGradient").Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        MeasureBatch("Cold map", () => textures.GetGalaxyTexture()?.PixelWidth ?? 0);
+        MeasureBatch("Warm map", () => textures.GetGalaxyTexture()?.PixelWidth ?? 0);
+        MeasureBatch("Raw preview", () => textures.GetPreviewTextureData([], references).Count);
+        MeasureBatch("Warm preview", () => textures.GetPreviewTextureData([], references).Count);
+        MeasureBatch("Material mip chains", () => textures.GetMaterialTextures([], references).Count);
+        foreach (var diagnostic in textures.PackageTextureDiagnostics)
+            Console.WriteLine(diagnostic);
+
+        static void MeasureBatch(string name, Func<int> operation)
+        {
+            var before = GC.GetTotalAllocatedBytes(precise: true);
+            var start = Stopwatch.GetTimestamp();
+            var result = operation();
+            var elapsed = Stopwatch.GetElapsedTime(start);
+            var bytes = GC.GetTotalAllocatedBytes(precise: true) - before;
+            Console.WriteLine($"{name}: {result} {(name.EndsWith("map") ? "px" : "textures")}, " +
+                              $"{elapsed.TotalMilliseconds:N2} ms, {bytes / 1048576d:N2} MiB managed allocations");
+        }
     }
 
     private static void MeasureScalarRefresh(MainViewModel viewModel)

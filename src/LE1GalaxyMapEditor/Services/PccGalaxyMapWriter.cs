@@ -4,6 +4,7 @@ using LE1GalaxyMapEditor.Models;
 using LegendaryExplorerCore.Packages;
 using LegendaryExplorerCore.Packages.CloningImportingAndRelinking;
 using LegendaryExplorerCore.Unreal;
+using LegendaryExplorerCore.Unreal.BinaryConverters;
 using LegendaryExplorerCore.Unreal.Classes;
 
 namespace LE1GalaxyMapEditor.Services;
@@ -39,10 +40,14 @@ public sealed class PccGalaxyMapWriter
         }
 
         var packagePath = Path.GetFullPath(layer.SourcePackagePath);
+        if (layer.Module.GalaxyMapPackagePath is { } declared &&
+            !string.Equals(packagePath, declared, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The loaded PCC does not match the selected module's galaxy-map package.");
         EnsureUnchanged(packagePath, layer.SourcePackageFingerprint);
         var temporaryPath = Path.Combine(
             Path.GetDirectoryName(packagePath)!,
             $".{Path.GetFileNameWithoutExtension(packagePath)}.{Guid.NewGuid():N}.commit.pcc");
+        var editedExports = new HashSet<int>();
         var writtenTables = new Dictionary<GalaxyMapTable, SerializedTable>();
 
         try
@@ -73,20 +78,23 @@ public sealed class PccGalaxyMapWriter
                             fallback.DefaultCellTypes,
                             identity);
                     }
-                    var source = new Bio2DA(export);
+                    var source = export.GetBinaryData<Bio2DABinary>();
                     ValidateColumns(schema, source, identity);
-                    var serialized = SerializeTable(layer, table, schema, source, package);
-                    serialized.Table.Write2DAToExport(export);
-                    writtenTables[table] = serialized;
+                    // Refuse to rewrite a layout that LEC cannot fully round-trip.
+                    // Otherwise an edit can silently drop unknown binary data.
+                    if (!export.DataReadOnly[export.propsEnd()..].SequenceEqual(source.ToBytes(package)))
+                        throw new InvalidOperationException(
+                            $"Cannot safely rewrite {export.InstancedFullPath}. Its 2DA binary contains unsupported data.");
+                    editedExports.Add(export.UIndex);
+                    writtenTables[table] = WriteTable(layer, table, schema, source, export);
                 }
 
-                package.Save(temporaryPath);
+                PccSaveGuard.SaveTemporary(package, temporaryPath);
             }
 
-            if (!File.Exists(temporaryPath))
-            {
-                throw new IOException("Legendary Explorer Core did not create the temporary PCC.");
-            }
+            using (var original = MEPackageHandler.OpenLE1Package(packagePath, forceLoadFromDisk: true))
+            using (var candidate = MEPackageHandler.OpenLE1Package(temporaryPath, forceLoadFromDisk: true))
+                PccSaveGuard.Verify(original, candidate, editedExports);
 
             var verifiedLayer = _loader.Load(temporaryPath, layer.Module);
             VerifyWrittenTables(verifiedLayer, writtenTables);
@@ -95,6 +103,11 @@ public sealed class PccGalaxyMapWriter
 
             var committedFingerprint = GalaxyMapPackageFingerprint.Capture(packagePath);
             ApplyCommittedSnapshots(layer, verifiedLayer, writtenTables.Keys, packagePath, committedFingerprint);
+        }
+        catch (Exception error) when (error is not (IOException or UnauthorizedAccessException or
+            InvalidOperationException or GalaxyMapLoadException or OutOfMemoryException))
+        {
+            throw new GalaxyMapLoadException($"Could not save {Path.GetFileName(packagePath)}. {error.Message}", error);
         }
         finally
         {
@@ -108,27 +121,8 @@ public sealed class PccGalaxyMapWriter
     private static ExportEntry ImportTemplateExport(IMEPackage destination, GalaxyMapTable table)
     {
         var exportName = PccGalaxyMapLoader.SupportedExports[table];
-        var templatePath = ApplicationResourcePaths.GetDataFilePath(
-            GalaxyMapTemplatePackageService.TemplateFileName);
-        if (!File.Exists(templatePath))
-        {
-            throw new FileNotFoundException(
-                $"Cannot create {exportName} because the galaxy-map PCC template is missing.",
-                templatePath);
-        }
-
-        using var template = MEPackageHandler.OpenLE1Package(templatePath, forceLoadFromDisk: true);
-        var matches = template.Exports.Where(candidate =>
-            !candidate.IsDefaultObject &&
-            string.Equals(candidate.ClassName, "Bio2DANumberedRows", StringComparison.Ordinal) &&
-            string.Equals(candidate.ObjectName.Name, exportName, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        if (matches.Length != 1)
-        {
-            throw new InvalidOperationException(
-                $"The PCC template must contain exactly one export named '{exportName}'.");
-        }
-
+        using var template = GalaxyMapTemplatePackageService.OpenTemplate();
+        var source = GalaxyMapTemplatePackageService.RequireTable(template, exportName);
         var containers = destination.Exports.Where(candidate =>
             !candidate.IsDefaultObject &&
             string.Equals(candidate.ClassName, "Package", StringComparison.Ordinal) &&
@@ -142,14 +136,16 @@ public sealed class PccGalaxyMapWriter
         var container = containers.SingleOrDefault()
             ?? destination.CreatePackageExport(new NameReference(TableContainerName));
 
-        EntryImporter.ImportAndRelinkEntries(
+        var relinkIssues = EntryImporter.ImportAndRelinkEntries(
             EntryImporter.PortingOption.CloneAllDependencies,
-            matches[0],
+            source,
             destination,
             targetLinkEntry: container,
             shouldRelink: true,
             rop: new RelinkerOptionsPackage { ImportExportDependencies = true },
             newEntry: out var imported);
+        if (relinkIssues.Count != 0)
+            throw new InvalidOperationException($"Could not relink {exportName}: {relinkIssues[0].Message}");
         if (imported is not ExportEntry importedExport ||
             !string.Equals(importedExport.ClassName, "Bio2DANumberedRows", StringComparison.Ordinal) ||
             !string.Equals(importedExport.ObjectName.Name, exportName, StringComparison.OrdinalIgnoreCase))
@@ -169,11 +165,7 @@ public sealed class PccGalaxyMapWriter
     private static ExportEntry? ResolveSupportedExport(IMEPackage package, GalaxyMapTable table)
     {
         var exportName = PccGalaxyMapLoader.SupportedExports[table];
-        var matches = package.Exports.Where(export =>
-            !export.IsDefaultObject &&
-            string.Equals(export.ClassName, "Bio2DANumberedRows", StringComparison.Ordinal) &&
-            string.Equals(export.ObjectName.Name, exportName, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var matches = PccGalaxyMapLoader.TableExports(package, exportName);
         return matches.Length switch
         {
             0 => null,
@@ -183,52 +175,73 @@ public sealed class PccGalaxyMapWriter
         };
     }
 
-    private static SerializedTable SerializeTable(
+    private static SerializedTable WriteTable(
         GalaxyMapLayer layer,
         GalaxyMapTable table,
         CsvTableSchema schema,
-        Bio2DA source,
-        IMEPackage package)
+        Bio2DABinary source,
+        ExportEntry export)
     {
         // Physical source order is diagnostic input, not an authoring constraint.
         // Every persisted table uses the same canonical numerical row order as CSV.
         var rows = layer.Rows(table).OrderBy(row => row.RowId).ToArray();
-        var duplicate = rows.GroupBy(row => row.RowId).FirstOrDefault(group => group.Count() > 1);
-        if (duplicate is not null)
+        for (var index = 1; index < rows.Length; index++)
         {
-            throw new InvalidOperationException(
-                $"The active {table} layer contains duplicate row ID {duplicate.Key}.");
+            if (rows[index - 1].RowId == rows[index].RowId)
+                throw new InvalidOperationException(
+                    $"The active {table} layer contains duplicate row ID {rows[index].RowId}.");
         }
 
-        var target = new Bio2DA
+        // Keep the original FNames, including literal numeric suffixes and
+        // instance numbers. Keep dense tables dense unless the edit introduces a hole.
+        var binary = new Bio2DABinary
         {
-            Export = source.Export,
-            // Null cells are omitted from Bio2DA binary data. Indexed storage is
-            // therefore required to preserve their positions instead of shifting
-            // every subsequent value left into the blank column.
-            IsIndexed = true
+            Export = export,
+            IsIndexed = source.IsIndexed || rows.Length == 0,
+            ColumnNames = source.ColumnNames,
+            Cells = []
         };
-        foreach (var column in source.ColumnNames)
+        var columnNames = source.ColumnNames.Select(name => name.Instanced).ToArray();
+        var serializedRows = new Dictionary<int, GalaxyMapSourceCell[]>(rows.Length);
+        var rowIds = new int[rows.Length];
+        for (var rowIndex = 0; rowIndex < rows.Length; rowIndex++)
         {
-            target.AddColumn(column);
-        }
-
-        var serializedRows = new Dictionary<int, GalaxyMapSourceCell[]>();
-        foreach (var row in rows)
-        {
-            var rowIndex = target.AddRow(row.RowId.ToString(CultureInfo.InvariantCulture));
-            var cells = new GalaxyMapSourceCell[source.ColumnCount];
-            for (var columnIndex = 0; columnIndex < source.ColumnCount; columnIndex++)
+            var row = rows[rowIndex];
+            if (row.CsvSnapshot is { } snapshot)
             {
-                var column = source.ColumnNames[columnIndex];
-                var cell = SerializeCell(row, table, column, schema);
+                foreach (var dirty in snapshot.DirtyColumns)
+                    if (!schema.Columns.TryFind(dirty, out _))
+                        throw new InvalidOperationException(
+                            $"{table} row {row.RowId} has an edit to '{dirty}' which the destination PCC cannot store.");
+            }
+            rowIds[rowIndex] = row.RowId;
+            var cells = new GalaxyMapSourceCell[columnNames.Length];
+            for (var columnIndex = 0; columnIndex < columnNames.Length; columnIndex++)
+            {
+                var cell = SerializeCell(row, table, columnNames[columnIndex], schema);
                 cells[columnIndex] = cell;
-                target[rowIndex, columnIndex] = ToBio2DaCell(cell, package);
+                if (cell.Type == GalaxyMapCellType.Null)
+                {
+                    binary.IsIndexed = true;
+                    continue;
+                }
+                var index = checked(rowIndex * columnNames.Length + columnIndex);
+                binary.Cells.Add(index, ToBio2DaCell(cell, export.FileRef));
             }
             serializedRows.Add(row.RowId, cells);
         }
 
-        return new SerializedTable(target, rows.Select(row => row.RowId).ToArray(), serializedRows);
+        if (rowIds.Length == 0)
+        {
+            export.RemoveProperty("m_lstRowNumbers");
+            export.WriteBinary(binary);
+        }
+        else
+        {
+            var numbers = new ArrayProperty<IntProperty>(rowIds.Select(id => new IntProperty(id)), "m_lstRowNumbers");
+            export.WritePropertyAndBinary(numbers, binary);
+        }
+        return new SerializedTable(columnNames, rowIds, serializedRows);
     }
 
     private static GalaxyMapSourceCell SerializeCell(
@@ -239,15 +252,20 @@ public sealed class PccGalaxyMapWriter
     {
         var snapshot = row.CsvSnapshot;
         var original = snapshot?.GetOriginalCell(column);
-        if (snapshot is not null && !snapshot.IsDirty(column) &&
+        var unchanged = snapshot is not null && !snapshot.IsDirty(column);
+        if (unchanged &&
             original is { } untouched && untouched.Type != GalaxyMapCellType.Text)
         {
             return untouched;
         }
 
-        var token = snapshot is not null && !snapshot.IsDirty(column) && original is { } textCell
+        var token = unchanged && original is { } textCell
             ? textCell.Text
             : GalaxyMapRowValueAccessor.GetCsvToken(row, column);
+        // Reverting a value before commit must restore the original UE name
+        // instance, numeric type or null, even though the field is still dirty.
+        if (original is { Type: not GalaxyMapCellType.Text } previous && token == previous.Text)
+            return previous;
         if (string.IsNullOrEmpty(token))
         {
             return GalaxyMapSourceCell.Null();
@@ -260,11 +278,19 @@ public sealed class PccGalaxyMapWriter
         {
             GalaxyMapCellType.Int or GalaxyMapCellType.Float =>
                 SerializeNumeric(token, table, column, row.RowId),
-            GalaxyMapCellType.Name => GalaxyMapSourceCell.Name(token),
+            GalaxyMapCellType.Name => SerializeName(token),
             GalaxyMapCellType.Null => GalaxyMapSourceCell.Null(),
             _ => throw new InvalidOperationException(
                 $"No PCC cell type is available for {table} row {row.RowId}, column '{column}'.")
         };
+    }
+
+    private static GalaxyMapSourceCell SerializeName(string token)
+    {
+        var name = NameReference.FromInstancedString(token);
+        if (name.Number < 0 || !string.Equals(name.Instanced, token, StringComparison.Ordinal))
+            throw new InvalidOperationException($"'{token}' cannot be represented as an instanced PCC name.");
+        return GalaxyMapSourceCell.Name(name.Name, name.Number);
     }
 
     private static GalaxyMapSourceCell SerializeNumeric(
@@ -277,10 +303,12 @@ public sealed class PccGalaxyMapWriter
         {
             return GalaxyMapSourceCell.Int(integer);
         }
-        if (string.Equals(column, "RingColor", StringComparison.OrdinalIgnoreCase) &&
-            uint.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unsigned))
+        if (GalaxyMapPccSchema.IsPackedColour(table, column))
         {
-            return GalaxyMapSourceCell.Int(unchecked((int)unsigned));
+            if (uint.TryParse(token, NumberStyles.Integer, CultureInfo.InvariantCulture, out var unsigned))
+                return GalaxyMapSourceCell.Int(unchecked((int)unsigned));
+            throw new InvalidOperationException(
+                $"{table} row {rowId}, column '{column}' requires a signed or unsigned 32-bit packed colour.");
         }
         if (float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) &&
             float.IsFinite(number))
@@ -298,18 +326,14 @@ public sealed class PccGalaxyMapWriter
             GalaxyMapCellType.Int => new Bio2DACell(cell.IntValue) { package = package },
             GalaxyMapCellType.Float => new Bio2DACell(cell.FloatValue) { package = package },
             GalaxyMapCellType.Name => new Bio2DACell(
-                NameReference.FromInstancedString(cell.NameValue ?? cell.Text), package) { package = package },
+                new NameReference(cell.NameValue ?? cell.Text, cell.NameNumber), package) { package = package },
             GalaxyMapCellType.Null => new Bio2DACell { package = package },
             _ => throw new InvalidOperationException("CSV text must be converted before PCC serialization.")
         };
 
     private static ExportEntry ResolveExport(IMEPackage package, GalaxyMapTableSourceIdentity identity)
     {
-        var matches = package.Exports.Where(export =>
-            !export.IsDefaultObject &&
-            string.Equals(export.ClassName, identity.ExportClassName, StringComparison.Ordinal) &&
-            string.Equals(export.ObjectName.Name, identity.ExportObjectName, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
+        var matches = PccGalaxyMapLoader.TableExports(package, identity.ExportObjectName, identity.ExportClassName);
         return matches.Length switch
         {
             1 => matches[0],
@@ -322,11 +346,11 @@ public sealed class PccGalaxyMapWriter
 
     private static void ValidateColumns(
         CsvTableSchema schema,
-        Bio2DA source,
+        Bio2DABinary source,
         GalaxyMapTableSourceIdentity identity)
     {
         var expected = schema.Headers.Skip(1).ToArray();
-        if (!expected.SequenceEqual(source.ColumnNames, StringComparer.OrdinalIgnoreCase))
+        if (!expected.SequenceEqual(source.ColumnNames.Select(name => name.Instanced), StringComparer.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
                 $"The columns in export '{identity.ExportObjectName}' changed after the module was loaded.");
@@ -339,6 +363,10 @@ public sealed class PccGalaxyMapWriter
     {
         foreach (var pair in expected)
         {
+            if (verifiedLayer.GetSchema(pair.Key) is not { } schema ||
+                !schema.Headers.Skip(1).SequenceEqual(pair.Value.Columns, StringComparer.Ordinal))
+                throw new IOException($"Temporary PCC verification failed for the {pair.Key} column names or order.");
+
             var actualRows = verifiedLayer.Rows(pair.Key).ToDictionary(row => row.RowId);
             if (!pair.Value.RowIds.SequenceEqual(verifiedLayer.GetSourceRowOrder(pair.Key)) ||
                 actualRows.Count != pair.Value.RowIds.Length)
@@ -354,10 +382,13 @@ public sealed class PccGalaxyMapWriter
                         $"Temporary PCC verification could not find {pair.Key} row {rowId}.");
                 }
                 var expectedCells = pair.Value.Cells[rowId];
-                var actualCells = row.CsvSnapshot.OriginalCells.Skip(1).ToArray();
+                var actualCells = row.CsvSnapshot.OriginalCells;
+                if (actualCells.Count != expectedCells.Length + 1)
+                    throw new IOException($"Temporary PCC verification failed for the {pair.Key} column count.");
                 for (var index = 0; index < expectedCells.Length; index++)
                 {
-                    if (expectedCells[index] == actualCells[index])
+                    var actual = actualCells[index + 1];
+                    if (expectedCells[index] == actual)
                     {
                         continue;
                     }
@@ -367,7 +398,7 @@ public sealed class PccGalaxyMapWriter
                     throw new IOException(
                         $"Temporary PCC verification found a changed cell in {pair.Key} row {rowId}, " +
                         $"column '{column}': wrote {expectedCells[index].Type} '{expectedCells[index].Text}', " +
-                        $"read {actualCells[index].Type} '{actualCells[index].Text}'.");
+                        $"read {actual.Type} '{actual.Text}'.");
                 }
             }
         }
@@ -414,7 +445,7 @@ public sealed class PccGalaxyMapWriter
     }
 
     private sealed record SerializedTable(
-        Bio2DA Table,
+        string[] Columns,
         int[] RowIds,
         IReadOnlyDictionary<int, GalaxyMapSourceCell[]> Cells);
 }

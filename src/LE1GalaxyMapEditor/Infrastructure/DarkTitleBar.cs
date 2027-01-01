@@ -16,7 +16,7 @@ public static class DarkTitleBar
     private const uint RedrawInvalidate = 0x0001;
     private const uint RedrawErase = 0x0004;
     private const uint RedrawUpdateNow = 0x0100;
-    private const int AppBackgroundColorRef = 0x0018100A; // #0A1018 as a Win32 COLORREF.
+    private const int AppBackgroundColorRef = 0x001A100B; // #0B101A as a Win32 COLORREF.
 
     public static void Apply(Window window)
     {
@@ -27,7 +27,7 @@ public static class DarkTitleBar
             if (HwndSource.FromHwnd(handle) is { } source)
             {
                 source.CompositionTarget.BackgroundColor =
-                    System.Windows.Media.Color.FromRgb(0x0A, 0x10, 0x18);
+                    System.Windows.Media.Color.FromRgb(0x0B, 0x10, 0x1A);
                 source.AddHook(PaintAppBackground);
 
                 // WPF can spend a noticeable amount of time measuring complex
@@ -39,9 +39,9 @@ public static class DarkTitleBar
             var enabled = 1;
             if (DwmSetWindowAttribute(handle, ImmersiveDarkMode, ref enabled, sizeof(int)) != 0)
                 DwmSetWindowAttribute(handle, ImmersiveDarkModeLegacy, ref enabled, sizeof(int));
-            var caption = 0x0021170D; // #0D1721 as a Win32 COLORREF.
-            var text = 0x00F5F0E8;    // #E8F0F5
-            var border = 0x00493A2A;  // #2A3A49
+            var caption = 0x00291B12; // #121B29 as a Win32 COLORREF.
+            var text = 0x00FCF4ED;    // #EDF4FC
+            var border = 0x00503B2A;  // #2A3B50
             DwmSetWindowAttribute(handle, CaptionColor, ref caption, sizeof(int));
             DwmSetWindowAttribute(handle, TextColor, ref text, sizeof(int));
             DwmSetWindowAttribute(handle, BorderColor, ref border, sizeof(int));

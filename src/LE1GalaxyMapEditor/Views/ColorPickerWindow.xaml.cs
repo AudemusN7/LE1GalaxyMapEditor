@@ -7,12 +7,17 @@ namespace LE1GalaxyMapEditor.Views;
 
 public partial class ColorPickerWindow : Window
 {
+    private bool _editingHex;
+
     public ColorPickerWindow(string initialValue)
     {
         InitializeComponent();
         DarkTitleBar.Apply(this);
         var packed = long.TryParse(initialValue, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? unchecked((uint)value) : uint.MaxValue;
         SetColor(UnpackArgb(packed));
+        HexBox.TextChanged += (_, _) => _editingHex = true;
+        foreach (var component in new[] { ABox, RBox, GBox, BBox })
+            component.TextChanged += (_, _) => _editingHex = false;
     }
     public string? Result { get; private set; }
     public event Action<string>? PreviewColorChanged;
@@ -29,17 +34,40 @@ public partial class ColorPickerWindow : Window
         var packed = PackArgb(color.A, color.R, color.G, color.B); PackedText.Text = $"Packed value: {SignedDecimal(packed)}  (unsigned {packed})"; ErrorText.Text = "";
         PreviewColorChanged?.Invoke(SignedDecimal(packed));
     }
-    private void ApplyFields_OnClick(object sender, RoutedEventArgs e)
+    private void ApplyFields_OnClick(object sender, RoutedEventArgs e) => ApplyFields();
+
+    private bool ApplyFields()
     {
-        try
+        // Both representations are prefilled. Only the one edited last is authoritative.
+        if (_editingHex)
         {
-            var hex = HexBox.Text.Trim().TrimStart('#'); Color color;
-            if (hex.Length == 8 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var packed)) color = UnpackArgb(packed);
-            else if (byte.TryParse(ABox.Text, out var a) && byte.TryParse(RBox.Text, out var r) && byte.TryParse(GBox.Text, out var g) && byte.TryParse(BBox.Text, out var b)) color = Color.FromArgb(a, r, g, b);
-            else throw new FormatException();
-            SetColor(color);
+            var hex = HexBox.Text.Trim();
+            if (hex.StartsWith('#')) hex = hex[1..];
+            if (hex.Length != 8 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var packed))
+            {
+                ErrorText.Text = "Enter eight hex digits (#AARRGGBB).";
+                return false;
+            }
+            SetColor(UnpackArgb(packed));
         }
-        catch (FormatException) { ErrorText.Text = "Enter #AARRGGBB or four values from 0 to 255."; }
+        else if (byte.TryParse(ABox.Text, out var a) && byte.TryParse(RBox.Text, out var r) &&
+                 byte.TryParse(GBox.Text, out var g) && byte.TryParse(BBox.Text, out var b))
+        {
+            SetColor(Color.FromArgb(a, r, g, b));
+        }
+        else
+        {
+            ErrorText.Text = "Enter four values from 0 to 255.";
+            return false;
+        }
+        return true;
     }
-    private void Use_OnClick(object sender, RoutedEventArgs e) { var c = Wheel.SelectedColor; Result = SignedDecimal(PackArgb(c.A, c.R, c.G, c.B)); DialogResult = true; }
+
+    private void Use_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (!ApplyFields()) return;
+        var c = Wheel.SelectedColor;
+        Result = SignedDecimal(PackArgb(c.A, c.R, c.G, c.B));
+        DialogResult = true;
+    }
 }

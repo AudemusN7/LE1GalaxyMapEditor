@@ -377,7 +377,7 @@ internal static class WorkspaceLifecycleTests
     private static MainViewModel CreateViewModel(string settingsPath, RecordingScheduler scheduler)
         => new(
             new CsvGalaxyMapLoader(),
-            new GalaxyMapTextureService(TextureDirectory()),
+            new GalaxyMapTextureService(),
             new GalaxyMapWorkspaceStore(settingsPath),
             deferredScheduler: scheduler);
 
@@ -408,17 +408,6 @@ internal static class WorkspaceLifecycleTests
 
     private static double DistinctCoordinate(double current)
         => Math.Abs(current - 0.73) > 0.000001 ? 0.73 : 0.27;
-
-    private static string TextureDirectory()
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, "resources", "textures");
-        if (!Directory.Exists(path))
-        {
-            throw new DirectoryNotFoundException($"Test texture directory was not deployed: {path}");
-        }
-
-        return path;
-    }
 
     private static string CreateMissingModuleSettings(string parent)
     {

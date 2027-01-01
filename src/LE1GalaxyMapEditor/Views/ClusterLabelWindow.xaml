@@ -1,4 +1,4 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.ClusterLabelWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.ClusterLabelWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Choose Cluster label"
@@ -19,10 +19,10 @@
         </Grid.RowDefinitions>
 
         <StackPanel>
-            <TextBlock Text="CHOOSE A GLOBALLY UNIQUE CLUSTER LABEL"
+            <TextBlock FontFamily="{StaticResource HeaderFont}" Text="CHOOSE A GLOBALLY UNIQUE CLUSTER LABEL"
                        Foreground="{StaticResource AccentBrush}"
                        FontSize="11"
-                       FontWeight="Bold"/>
+                       FontWeight="Normal"/>
             <TextBlock Margin="0,8,0,0"
                        Foreground="{StaticResource MutedTextBrush}"
                        TextWrapping="Wrap"

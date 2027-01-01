@@ -96,6 +96,18 @@ public sealed partial class GalaxyMapModule
 {
     public const string BaseGameTag = "BASEGAME";
 
+    public static IReadOnlySet<MELocalization> SupportedTlkLocales { get; } = new HashSet<MELocalization>
+    {
+        MELocalization.INT,
+        MELocalization.DEU,
+        MELocalization.ESN,
+        MELocalization.FRA,
+        MELocalization.ITA,
+        MELocalization.JPN,
+        MELocalization.POL,
+        MELocalization.RUS
+    };
+
     public static GalaxyMapModule BaseGame { get; } = new(
         "Mass Effect 1 Base Game",
         BaseGameTag,
@@ -186,7 +198,7 @@ public sealed partial class GalaxyMapModule
                 RequireValue(link.RelativePath, nameof(planetTextureLinks)),
                 link.Categories))
             .ToArray();
-        if (!IsSupportedTlkLocale(tlkLocale))
+        if (!SupportedTlkLocales.Contains(tlkLocale))
         {
             throw new ArgumentOutOfRangeException(nameof(tlkLocale), "The module TLK locale is not supported.");
         }
@@ -285,23 +297,6 @@ public sealed partial class GalaxyMapModule
 
     [GeneratedRegex("^[A-Z0-9_-]+$", RegexOptions.CultureInvariant)]
     private static partial Regex TagPattern();
-
-    private static bool IsSupportedTlkLocale(MELocalization locale)
-        => locale is MELocalization.INT or MELocalization.DEU or MELocalization.ESN or
-            MELocalization.FRA or MELocalization.ITA or MELocalization.JPN or
-            MELocalization.POL or MELocalization.RUS;
-
-    public static IReadOnlySet<MELocalization> SupportedTlkLocales { get; } = new HashSet<MELocalization>
-    {
-        MELocalization.INT,
-        MELocalization.DEU,
-        MELocalization.ESN,
-        MELocalization.FRA,
-        MELocalization.ITA,
-        MELocalization.JPN,
-        MELocalization.POL,
-        MELocalization.RUS
-    };
 }
 
 public sealed record GalaxyMapRowOrigin(GalaxyMapModule Module, bool OverridesLowerLayer)

@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -12,24 +11,14 @@ public sealed class CsvGalaxyMapLoader
     public const string BuiltInSourceName = "Built-in LE1 galaxy map (read-only)";
     public const string BuiltInResourcePrefix = "LE1GalaxyMapEditor.Resources.Data.";
 
-    private static readonly string[] TableNames = ["Cluster", "System", "Planet", "PlotPlanet", "Map", "Relay"];
-    private static readonly object CanonicalSchemasGate = new();
-    private static IReadOnlyDictionary<GalaxyMapTable, CsvTableSchema>? _canonicalSchemas;
+    private static readonly string[] TableNames = Enum.GetNames<GalaxyMapTable>();
+    private static readonly Lazy<IReadOnlyDictionary<GalaxyMapTable, CsvTableSchema>> CanonicalSchemas =
+        new(LoadCanonicalSchemas);
 
-    public GalaxyMapDocument LoadBuiltIn()
-    {
-        InvalidateCanonicalSchemas();
-        return LoadSources(BuiltInSources(), BuiltInSourceName, GalaxyMapModule.BaseGame);
-    }
+    public GalaxyMapDocument LoadBuiltIn() => LoadSources(BuiltInSources(), BuiltInSourceName);
 
     public GalaxyMapLayer LoadBuiltInLayer()
-    {
-        // Refresh treats the deployed BASEGAME folder as the current canonical
-        // source. Clear the successful cache too, so repairing a malformed file
-        // does not require restarting the editor.
-        InvalidateCanonicalSchemas();
-        return LoadLayerSources(BuiltInSources(), GalaxyMapModule.BaseGame, requireCanonicalHeaders: true);
-    }
+        => LoadLayerSources(BuiltInSources(), GalaxyMapModule.BaseGame, requireCanonicalHeaders: true);
 
     public GalaxyMapDocument LoadFolder(string folderPath)
     {
@@ -47,7 +36,7 @@ public sealed class CsvGalaxyMapLoader
             name => name,
             name => FindTableFile(fullFolderPath, name, csvFiles));
         var sources = files.ToDictionary(pair => pair.Key, pair => CsvTableSource.FromFile(pair.Value));
-        return LoadSources(sources, fullFolderPath, GalaxyMapModule.BaseGame);
+        return LoadSources(sources, fullFolderPath);
     }
 
     /// <summary>
@@ -91,78 +80,48 @@ public sealed class CsvGalaxyMapLoader
         return LoadLayerSources(sources, module, requireCanonicalHeaders: true);
     }
 
-    internal GalaxyMapLayer LoadProjectedTables(
-        IReadOnlyDictionary<GalaxyMapTable, GalaxyMapTextTableData> tables,
-        GalaxyMapModule module)
-    {
-        ArgumentNullException.ThrowIfNull(tables);
-        ArgumentNullException.ThrowIfNull(module);
-        var sources = tables.ToDictionary(
-            pair => pair.Key.ToString(),
-            pair => new CsvTableSource(
-                pair.Value.DisplayName,
-                () => new MemoryStream(pair.Value.Utf8Csv, writable: false)),
-            StringComparer.OrdinalIgnoreCase);
-        return LoadLayerSources(sources, module, requireCanonicalHeaders: false);
-    }
+    public static CsvTableSchema GetCanonicalSchema(GalaxyMapTable table) => CanonicalSchemas.Value[table];
 
-    public static CsvTableSchema GetCanonicalSchema(GalaxyMapTable table)
+    // A PCC may extend or reorder the canonical columns. Keep its actual
+    // physical schema and cell types, without serialising through CSV text.
+    internal void LoadTypedTable(
+        GalaxyMapLayer layer,
+        GalaxyMapTable table,
+        GalaxyMapTableSourceIdentity identity,
+        string[] headers,
+        IEnumerable<GalaxyMapSourceCell[]> rows)
     {
-        var schemas = Volatile.Read(ref _canonicalSchemas);
-        if (schemas is null)
-        {
-            lock (CanonicalSchemasGate)
-            {
-                schemas = _canonicalSchemas;
-                if (schemas is null)
-                {
-                    // Unlike Lazy<T>, this retryable cache does not permanently
-                    // retain a missing/corrupt-resource exception. Refresh can
-                    // therefore succeed after the deployment files are restored.
-                    schemas = LoadCanonicalSchemas();
-                    Volatile.Write(ref _canonicalSchemas, schemas);
-                }
-            }
-        }
+        var names = headers.Skip(1).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (names.Count != headers.Length - 1 || names.Any(string.IsNullOrWhiteSpace) ||
+            names.Contains(CsvRowSnapshot.RowIdColumnName))
+            throw new GalaxyMapLoadException(
+                $"Export '{identity.ExportObjectName}' in '{identity.PackagePath}' has a blank or duplicate column name.");
+        var missing = GetCanonicalSchema(table).Headers.Skip(1).Where(column => !names.Contains(column)).ToArray();
+        if (missing.Length > 0)
+            throw new GalaxyMapLoadException(
+                $"Export '{identity.ExportObjectName}' in '{identity.PackagePath}' is missing canonical {table} " +
+                $"column(s): {string.Join(", ", missing)}.");
 
-        return schemas[table];
-    }
-
-    private static void InvalidateCanonicalSchemas()
-    {
-        lock (CanonicalSchemasGate)
-        {
-            Volatile.Write(ref _canonicalSchemas, null);
-        }
+        var schema = new CsvTableSchema(table, headers, GalaxyMapPccSchema.DefaultCellTypes(table, headers), identity);
+        var reader = new GalaxyMapTableReader(layer, schema, identity.ExportObjectName);
+        var index = 0;
+        foreach (var cells in rows)
+            reader.Add(CsvRowSnapshot.FromTypedRow(identity.ExportObjectName, ++index, schema, cells));
+        reader.Finish();
     }
 
     private static GalaxyMapDocument LoadSources(
         IReadOnlyDictionary<string, CsvTableSource> sources,
-        string sourceName,
-        GalaxyMapModule module)
+        string sourceName)
     {
+        var layer = LoadLayerSources(sources, GalaxyMapModule.BaseGame, requireCanonicalHeaders: false);
         var document = new GalaxyMapDocument { SourceFolder = sourceName };
-
-        foreach (var row in ParseClusters(sources["Cluster"], module, requireCanonicalHeaders: false).Rows)
-            document.Clusters.Add(row);
-        foreach (var row in ParseSystems(sources["System"], module, requireCanonicalHeaders: false).Rows)
-            document.Systems.Add(row);
-        foreach (var row in ParsePlanets(sources["Planet"], module, requireCanonicalHeaders: false).Rows)
-            document.Planets.Add(row);
-        foreach (var row in ParsePlotPlanets(sources["PlotPlanet"], module, requireCanonicalHeaders: false).Rows)
-            document.PlotPlanets.Add(row);
-        foreach (var row in ParseMaps(sources["Map"], module, requireCanonicalHeaders: false).Rows)
-            document.Maps.Add(row);
-        foreach (var row in ParseRelays(sources["Relay"], module, requireCanonicalHeaders: false).Rows)
-            document.Relays.Add(row);
-
-        EnsureUniqueRowIds(document.Clusters, "Cluster");
-        EnsureUniqueRowIds(document.Systems, "System");
-        EnsureUniqueRowIds(document.Planets, "Planet");
-        EnsureUniqueRowIds(document.PlotPlanets, "PlotPlanet");
-        EnsureUniqueRowIds(document.Maps, "Map");
-        EnsureUniqueRowIds(document.Relays, "Relay");
-
+        foreach (var row in layer.Clusters) document.Clusters.Add(row);
+        foreach (var row in layer.Systems) document.Systems.Add(row);
+        foreach (var row in layer.Planets) document.Planets.Add(row);
+        foreach (var row in layer.PlotPlanets) document.PlotPlanets.Add(row);
+        foreach (var row in layer.Maps) document.Maps.Add(row);
+        foreach (var row in layer.Relays) document.Relays.Add(row);
         document.RebuildRelationships();
         return document;
     }
@@ -173,34 +132,13 @@ public sealed class CsvGalaxyMapLoader
         bool requireCanonicalHeaders)
     {
         var layer = new GalaxyMapLayer(module);
-        LoadOptional(GalaxyMapTable.Cluster, "Cluster", ParseClusters);
-        LoadOptional(GalaxyMapTable.System, "System", ParseSystems);
-        LoadOptional(GalaxyMapTable.Planet, "Planet", ParsePlanets);
-        LoadOptional(GalaxyMapTable.PlotPlanet, "PlotPlanet", ParsePlotPlanets);
-        LoadOptional(GalaxyMapTable.Map, "Map", ParseMaps);
-        LoadOptional(GalaxyMapTable.Relay, "Relay", ParseRelays);
-        return layer;
-
-        void LoadOptional<T>(
-            GalaxyMapTable table,
-            string tableName,
-            Func<CsvTableSource, GalaxyMapModule, bool, ParsedTable<T>> parse)
-            where T : GalaxyMapRow
+        foreach (var table in Enum.GetValues<GalaxyMapTable>())
         {
-            if (!sources.TryGetValue(tableName, out var source))
-            {
-                return;
-            }
-
-            var parsed = parse(source, module, requireCanonicalHeaders);
-            EnsureUniqueRowIds(parsed.Rows, tableName);
-            layer.SetSchema(parsed.Schema);
-            layer.SetSourceRowOrder(table, parsed.Rows.Select(row => row.RowId));
-            foreach (var row in parsed.Rows)
-            {
-                layer.Add(row);
-            }
+            if (sources.TryGetValue(table.ToString(), out var source))
+                ReadTable(layer, source, table, requireCanonicalHeaders);
         }
+
+        return layer;
     }
 
     private static IReadOnlyDictionary<string, CsvTableSource> BuiltInSources()
@@ -223,7 +161,8 @@ public sealed class CsvGalaxyMapLoader
                     $"embedded:{fileName}",
                     () => assembly.GetManifestResourceStream(resourceName)
                           ?? throw new GalaxyMapLoadException(
-                              $"The built-in CSV resource '{resourceName}' could not be opened."));
+                              $"The built-in CSV resource '{resourceName}' could not be opened."),
+                    Embedded: true);
             });
     }
 
@@ -260,338 +199,76 @@ public sealed class CsvGalaxyMapLoader
         };
     }
 
-    private static ParsedTable<Cluster> ParseClusters(
-        CsvTableSource source,
-        GalaxyMapModule module,
-        bool requireCanonicalHeaders)
-    {
-        var known = Fields("Label", "X", "Y", "Name", "NameText", "SphereSize", "Background");
-        var table = ReadTable(source, known, GalaxyMapTable.Cluster, requireCanonicalHeaders);
-        var models = new List<Cluster>();
-        foreach (var row in table.Rows)
-        {
-            var model = new Cluster
-            {
-                RowId = row.RequiredIntAt(0, "Row ID"),
-                Label = row.Value("Label"),
-                X = row.RequiredDouble("X"),
-                Y = row.RequiredDouble("Y"),
-                Name = row.RequiredInt("Name"),
-                NameText = row.Value("NameText"),
-                SphereSize = row.RequiredDouble("SphereSize"),
-                Background = row.Value("Background")
-            };
-            AddExtras(model, row, known);
-            AttachSource(model, row, module);
-            models.Add(model);
-        }
-
-        return new ParsedTable<Cluster>(new CsvTableSchema(GalaxyMapTable.Cluster, table.RawHeaders), models);
-    }
-
-    private static ParsedTable<GalaxySystem> ParseSystems(
-        CsvTableSource source,
-        GalaxyMapModule module,
-        bool requireCanonicalHeaders)
-    {
-        var known = Fields("Label", "Cluster", "X", "Y", "Name", "NameText", "Scale", "ShowNebula");
-        var table = ReadTable(source, known, GalaxyMapTable.System, requireCanonicalHeaders);
-        var models = new List<GalaxySystem>();
-        foreach (var row in table.Rows)
-        {
-            var model = new GalaxySystem
-            {
-                RowId = row.RequiredIntAt(0, "Row ID"),
-                Label = row.Value("Label"),
-                ClusterRowId = row.RequiredInt("Cluster"),
-                X = row.RequiredDouble("X"),
-                Y = row.RequiredDouble("Y"),
-                Name = row.RequiredInt("Name"),
-                NameText = row.Value("NameText"),
-                Scale = row.RequiredDouble("Scale"),
-                ShowNebula = row.RequiredInt("ShowNebula")
-            };
-            AddExtras(model, row, known);
-            AttachSource(model, row, module);
-            models.Add(model);
-        }
-
-        return new ParsedTable<GalaxySystem>(new CsvTableSchema(GalaxyMapTable.System, table.RawHeaders), models);
-    }
-
-    private static ParsedTable<Planet> ParsePlanets(
-        CsvTableSource source,
-        GalaxyMapModule module,
-        bool requireCanonicalHeaders)
-    {
-        var known = Fields("Label", "System", "X", "Y", "Name", "NameText", "ActiveWorld", "Description",
-            "ButtonLabel", "Map", "Scale", "RingColor", "OrbitRing", "SystemLevelType", "PlanetLevelType",
-            "Event", "ImageIndex");
-        var table = ReadTable(source, known, GalaxyMapTable.Planet, requireCanonicalHeaders);
-        var models = new List<Planet>();
-        foreach (var row in table.Rows)
-        {
-            var model = new Planet
-            {
-                RowId = row.RequiredIntAt(0, "Row ID"),
-                Label = row.Value("Label"),
-                SystemRowId = row.RequiredInt("System"),
-                X = row.RequiredDouble("X"),
-                Y = row.RequiredDouble("Y"),
-                Name = row.RequiredInt("Name"),
-                NameText = row.Value("NameText"),
-                ActiveWorld = row.RequiredInt("ActiveWorld"),
-                Description = row.NullableInt("Description"),
-                ButtonLabel = row.NullableInt("ButtonLabel"),
-                MapRowId = row.RequiredInt("Map"),
-                Scale = row.RequiredDouble("Scale"),
-                RingColor = row.RequiredPackedColor("RingColor"),
-                OrbitRing = row.RequiredInt("OrbitRing"),
-                SystemLevelType = row.RequiredInt("SystemLevelType"),
-                PlanetLevelType = row.NullableInt("PlanetLevelType"),
-                Event = row.Value("Event"),
-                ImageIndex = row.NullableInt("ImageIndex")
-            };
-            AddExtras(model, row, known);
-            AttachSource(model, row, module);
-            models.Add(model);
-        }
-
-        return new ParsedTable<Planet>(new CsvTableSchema(GalaxyMapTable.Planet, table.RawHeaders), models);
-    }
-
-    private static ParsedTable<PlotPlanetEntry> ParsePlotPlanets(
-        CsvTableSource source,
-        GalaxyMapModule module,
-        bool requireCanonicalHeaders)
-    {
-        var known = Fields("Code", "Name", "NameText");
-        var table = ReadTable(source, known, GalaxyMapTable.PlotPlanet, requireCanonicalHeaders);
-        var models = new List<PlotPlanetEntry>();
-        foreach (var row in table.Rows)
-        {
-            var model = new PlotPlanetEntry
-            {
-                RowId = row.RequiredIntAt(0, "Row ID"),
-                Code = row.RequiredInt("Code"),
-                Name = row.RequiredInt("Name"),
-                NameText = row.Value("NameText")
-            };
-            AddExtras(model, row, known);
-            AttachSource(model, row, module);
-            models.Add(model);
-        }
-
-        return new ParsedTable<PlotPlanetEntry>(
-            new CsvTableSchema(GalaxyMapTable.PlotPlanet, table.RawHeaders), models);
-    }
-
-    private static ParsedTable<MapEntry> ParseMaps(
-        CsvTableSource source,
-        GalaxyMapModule module,
-        bool requireCanonicalHeaders)
-    {
-        var known = Fields("Map", "StartPoint");
-        var table = ReadTable(source, known, GalaxyMapTable.Map, requireCanonicalHeaders);
-        var models = new List<MapEntry>();
-        foreach (var row in table.Rows)
-        {
-            var model = new MapEntry
-            {
-                RowId = row.RequiredIntAt(0, "Row ID"),
-                MapName = row.Value("Map"),
-                StartPoint = row.Value("StartPoint")
-            };
-            AddExtras(model, row, known);
-            AttachSource(model, row, module);
-            models.Add(model);
-        }
-
-        return new ParsedTable<MapEntry>(new CsvTableSchema(GalaxyMapTable.Map, table.RawHeaders), models);
-    }
-
-    private static ParsedTable<RelayConnection> ParseRelays(
-        CsvTableSource source,
-        GalaxyMapModule module,
-        bool requireCanonicalHeaders)
-    {
-        var known = Fields("StartCluster", "EndCluster");
-        var table = ReadTable(source, known, GalaxyMapTable.Relay, requireCanonicalHeaders);
-        var models = new List<RelayConnection>();
-        foreach (var row in table.Rows)
-        {
-            var model = new RelayConnection
-            {
-                RowId = row.RequiredIntAt(0, "Row ID"),
-                StartClusterEncoded = row.RequiredInt("StartCluster"),
-                EndClusterEncoded = row.RequiredInt("EndCluster")
-            };
-            AddExtras(model, row, known);
-            AttachSource(model, row, module);
-            models.Add(model);
-        }
-
-        return new ParsedTable<RelayConnection>(new CsvTableSchema(GalaxyMapTable.Relay, table.RawHeaders), models);
-    }
-
-    private static HashSet<string> Fields(params string[] names) => new(names, StringComparer.OrdinalIgnoreCase);
-
     private static IReadOnlyDictionary<GalaxyMapTable, CsvTableSchema> LoadCanonicalSchemas()
     {
+        // These are assembly resources. Only their headers are needed when
+        // loading a custom module independently of the read-only base layer.
         var sources = BuiltInSources();
         var schemas = new Dictionary<GalaxyMapTable, CsvTableSchema>();
         foreach (var table in Enum.GetValues<GalaxyMapTable>())
         {
             var source = sources[table.ToString()];
-            try
-            {
-                using var stream = source.OpenStream();
-                using var parser = new TextFieldParser(
-                    stream,
-                    Encoding.UTF8,
-                    detectEncoding: true,
-                    leaveOpen: false)
-                {
-                    TextFieldType = FieldType.Delimited,
-                    HasFieldsEnclosedInQuotes = true,
-                    TrimWhiteSpace = false
-                };
-                parser.SetDelimiters(",");
-                var headers = parser.ReadFields()
-                    ?? throw new GalaxyMapLoadException(
-                        $"The built-in {table} CSV at '{source.DisplayName}' is empty.");
-                schemas[table] = new CsvTableSchema(
-                    table,
-                    headers,
-                    GalaxyMapPccSchema.DefaultCellTypes(table, headers));
-            }
-            catch (GalaxyMapLoadException)
-            {
-                throw;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                throw new GalaxyMapLoadException(
-                    $"Could not read the built-in {table} CSV at '{source.DisplayName}': {exception.Message}",
-                    exception);
-            }
+            using var stream = source.OpenStream();
+            using var parser = OpenParser(stream);
+            var headers = parser.ReadFields() ?? throw new GalaxyMapLoadException($"{source.DisplayName} is empty.");
+            schemas[table] = new CsvTableSchema(table, headers, GalaxyMapPccSchema.DefaultCellTypes(table, headers));
         }
-
         return schemas;
     }
 
-    private static void AddExtras(GalaxyMapRow model, CsvRow row, HashSet<string> knownFields)
+    private static TextFieldParser OpenParser(Stream stream)
     {
-        foreach (var header in row.Headers.Skip(1))
+        var parser = new TextFieldParser(stream, Encoding.UTF8, detectEncoding: true, leaveOpen: true)
         {
-            if (!knownFields.Contains(header))
-            {
-                model.AddExtraField(header, row.Value(header));
-            }
-        }
+            TextFieldType = FieldType.Delimited,
+            HasFieldsEnclosedInQuotes = true,
+            TrimWhiteSpace = false
+        };
+        parser.SetDelimiters(",");
+        return parser;
     }
 
-    private static void AttachSource(GalaxyMapRow model, CsvRow row, GalaxyMapModule module)
-    {
-        model.Origin = new GalaxyMapRowOrigin(module, OverridesLowerLayer: false);
-        model.CsvSnapshot = row.CreateSnapshot();
-    }
-
-    private static CsvTableData ReadTable(
+    private static void ReadTable(
+        GalaxyMapLayer layer,
         CsvTableSource source,
-        HashSet<string> requiredFields,
         GalaxyMapTable table,
         bool requireCanonicalHeaders)
     {
         try
         {
             using var stream = source.OpenStream();
-            using var parser = new TextFieldParser(
-                stream,
-                Encoding.UTF8,
-                detectEncoding: true,
-                leaveOpen: true)
+            // The embedded tables are small, unquoted and overwhelmingly numeric.
+            // Only split on commas when the entire resource is free of quotes.
+            // All user files and any quoted resource use the full CSV grammar.
+            if (source.Embedded)
             {
-                TextFieldType = FieldType.Delimited,
-                HasFieldsEnclosedInQuotes = true,
-                TrimWhiteSpace = false
-            };
-            parser.SetDelimiters(",");
-
-            var rawHeaders = parser.ReadFields()
-                ?? throw new GalaxyMapLoadException($"{source.DisplayName} is empty.");
-            if (rawHeaders.Length < 1)
-            {
-                throw new GalaxyMapLoadException($"{source.DisplayName} has no columns.");
+                using var input = new StreamReader(stream, Encoding.UTF8, leaveOpen: true);
+                var text = input.ReadToEnd();
+                if (!text.Contains('"'))
+                {
+                    using var lines = new StringReader(text);
+                    var reader = CreateReader(lines.ReadLine()?.Split(','));
+                    var lineNumber = 1;
+                    while (lines.ReadLine() is { } line)
+                    {
+                        lineNumber++;
+                        if (!string.IsNullOrWhiteSpace(line))
+                            AddRow(reader, lineNumber, line.Split(','));
+                    }
+                    reader.Finish();
+                    return;
+                }
+                stream.Position = 0;
             }
 
-            if (!string.IsNullOrEmpty(rawHeaders[0]))
-            {
-                throw new GalaxyMapLoadException(
-                    $"{source.DisplayName} must have an unnamed first column for its 2DA Row ID.");
-            }
-
-            if (requireCanonicalHeaders)
-            {
-                ValidateCanonicalHeaders(source.DisplayName, table, rawHeaders);
-            }
-
-            var headers = rawHeaders.ToArray();
-            headers[0] = "Row ID";
-            var duplicateHeader = headers.Skip(1)
-                .GroupBy(header => header, StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault(group => string.IsNullOrWhiteSpace(group.Key) || group.Count() > 1);
-            if (duplicateHeader is not null)
-            {
-                throw new GalaxyMapLoadException(
-                    $"{source.DisplayName} has a blank or duplicate header after its Row ID column.");
-            }
-
-            var missingHeaders = requiredFields
-                .Where(required => !headers.Skip(1).Contains(required, StringComparer.OrdinalIgnoreCase))
-                .ToArray();
-            if (missingHeaders.Length > 0)
-            {
-                throw new GalaxyMapLoadException(
-                    $"{source.DisplayName} is missing required column(s): {string.Join(", ", missingHeaders)}.");
-            }
-
-            var indexes = headers.Select((header, index) => (header, index))
-                .ToDictionary(pair => pair.header, pair => pair.index, StringComparer.OrdinalIgnoreCase);
-
-            var rows = new List<CsvRow>();
+            using var parser = OpenParser(stream);
+            var csv = CreateReader(parser.ReadFields());
             while (!parser.EndOfData)
             {
-                var csvLine = checked((int)parser.LineNumber);
-                var fields = parser.ReadFields() ?? [];
-                if (fields.All(string.IsNullOrEmpty))
-                {
-                    continue;
-                }
-
-                if (fields.Length > headers.Length)
-                {
-                    throw new GalaxyMapLoadException(
-                        $"{source.DisplayName}, CSV row {csvLine} has {fields.Length} values but only {headers.Length} columns.");
-                }
-
-                if (fields.Length < headers.Length)
-                {
-                    Array.Resize(ref fields, headers.Length);
-                    for (var index = 0; index < fields.Length; index++)
-                    {
-                        fields[index] ??= string.Empty;
-                    }
-                }
-
-                rows.Add(new CsvRow(source.DisplayName, csvLine, rawHeaders, headers, indexes, fields));
+                var line = checked((int)parser.LineNumber);
+                AddRow(csv, line, parser.ReadFields() ?? []);
             }
-
-            return new CsvTableData(rawHeaders, rows);
-        }
-        catch (GalaxyMapLoadException)
-        {
-            throw;
+            csv.Finish();
         }
         catch (MalformedLineException exception)
         {
@@ -601,6 +278,35 @@ public sealed class CsvGalaxyMapLoader
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new GalaxyMapLoadException($"Could not read {source.DisplayName}: {exception.Message}", exception);
+        }
+
+        GalaxyMapTableReader CreateReader(string[]? headers)
+        {
+            if (headers is null || headers.Length == 0)
+                throw new GalaxyMapLoadException($"{source.DisplayName} is empty.");
+            if (requireCanonicalHeaders)
+                ValidateCanonicalHeaders(source.DisplayName, table, headers);
+            return new GalaxyMapTableReader(layer, new CsvTableSchema(table, headers), source.DisplayName);
+        }
+
+        void AddRow(GalaxyMapTableReader reader, int csvLine, string[] fields)
+        {
+            if (fields.All(string.IsNullOrEmpty))
+                return;
+
+            var count = reader.Schema.Headers.Count;
+            if (fields.Length > count)
+                throw new GalaxyMapLoadException(
+                    $"{source.DisplayName}, CSV row {csvLine} has {fields.Length} values but only {count} columns.");
+
+            if (fields.Length < count)
+            {
+                var supplied = fields.Length;
+                Array.Resize(ref fields, count);
+                Array.Fill(fields, string.Empty, supplied, count - supplied);
+            }
+
+            reader.Add(CsvRowSnapshot.FromParsedRow(source.DisplayName, csvLine, reader.Schema, fields));
         }
     }
 
@@ -634,16 +340,7 @@ public sealed class CsvGalaxyMapLoader
         }
     }
 
-    private static void EnsureUniqueRowIds<T>(IEnumerable<T> rows, string tableName) where T : GalaxyMapRow
-    {
-        var duplicate = rows.GroupBy(row => row.RowId).FirstOrDefault(group => group.Count() > 1);
-        if (duplicate is not null)
-        {
-            throw new GalaxyMapLoadException($"{tableName} contains duplicate row ID {duplicate.Key}.");
-        }
-    }
-
-    private sealed record CsvTableSource(string DisplayName, Func<Stream> OpenStream)
+    private sealed record CsvTableSource(string DisplayName, Func<Stream> OpenStream, bool Embedded = false)
     {
         public static CsvTableSource FromFile(string path, bool displayFullPath = false)
         {
@@ -651,93 +348,4 @@ public sealed class CsvGalaxyMapLoader
             return new CsvTableSource(displayFullPath ? fullPath : Path.GetFileName(fullPath), () => File.OpenRead(fullPath));
         }
     }
-
-    private sealed record ParsedTable<T>(CsvTableSchema Schema, IReadOnlyList<T> Rows)
-        where T : GalaxyMapRow;
-
-    private sealed record CsvTableData(IReadOnlyList<string> RawHeaders, IReadOnlyList<CsvRow> Rows);
-
-    private sealed class CsvRow
-    {
-        private readonly string[] _fields;
-        private readonly IReadOnlyDictionary<string, int> _indexes;
-        private readonly string[] _rawHeaders;
-
-        public CsvRow(
-            string path,
-            int csvLine,
-            string[] rawHeaders,
-            string[] headers,
-            IReadOnlyDictionary<string, int> indexes,
-            string[] fields)
-        {
-            Path = path;
-            CsvLine = csvLine;
-            _rawHeaders = rawHeaders;
-            Headers = headers;
-            _fields = fields;
-            _indexes = indexes;
-        }
-
-        public string Path { get; }
-        public int CsvLine { get; }
-        public IReadOnlyList<string> Headers { get; }
-
-        public CsvRowSnapshot CreateSnapshot()
-            => CsvRowSnapshot.FromParsedRow(Path, CsvLine, _rawHeaders, _fields);
-
-        public string Value(string fieldName) => _fields[_indexes[fieldName]];
-
-        public int RequiredIntAt(int index, string fieldName)
-            => ParseInt(_fields[index], fieldName, nullable: false)!.Value;
-
-        public int RequiredInt(string fieldName) => ParseInt(Value(fieldName), fieldName, nullable: false)!.Value;
-        public int? NullableInt(string fieldName) => ParseInt(Value(fieldName), fieldName, nullable: true);
-
-        public long RequiredPackedColor(string fieldName)
-        {
-            var rawValue = Value(fieldName).Trim();
-            if (decimal.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
-                decimal.Truncate(value) == value &&
-                value >= int.MinValue &&
-                value <= uint.MaxValue)
-            {
-                return decimal.ToInt64(value);
-            }
-
-            throw Error(fieldName, rawValue, "signed or unsigned packed 32-bit whole number");
-        }
-
-        public double RequiredDouble(string fieldName)
-        {
-            var rawValue = Value(fieldName).Trim();
-            if (double.TryParse(rawValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
-            {
-                return value;
-            }
-
-            throw Error(fieldName, rawValue, "number");
-        }
-
-        private int? ParseInt(string rawValue, string fieldName, bool nullable)
-        {
-            var trimmed = rawValue.Trim();
-            if (nullable && trimmed.Length == 0)
-            {
-                return null;
-            }
-
-            if (int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value))
-            {
-                return value;
-            }
-
-            throw Error(fieldName, rawValue, nullable ? "whole number or blank" : "whole number");
-        }
-
-        private GalaxyMapLoadException Error(string fieldName, string value, string expected)
-            => new($"{System.IO.Path.GetFileName(Path)}, CSV row {CsvLine}, field '{fieldName}' expected a {expected} but found '{value}'.");
-    }
 }
-
-internal sealed record GalaxyMapTextTableData(string DisplayName, byte[] Utf8Csv);

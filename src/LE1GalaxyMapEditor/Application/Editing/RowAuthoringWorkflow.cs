@@ -319,7 +319,7 @@ public sealed class RowAuthoringWorkflow(
                 .Select(cluster => (Cluster: cluster, ResultingLabel: FindAvailableScopedLabel(
                     "System", system.Label, cluster.Systems.Select(candidate => candidate.Label))))
                 .Where(option => option.ResultingLabel is not null &&
-                    TryLabelSuffix(option.Cluster.Label, "Cluster", out var clusterNumber) && clusterNumber > 0)
+                    GalaxyMapIdentity.TryLabelSuffix(option.Cluster.Label, "Cluster", out var clusterNumber) && clusterNumber > 0)
                 .Select(option => new MoveDestinationChoice(
                     option.Cluster.RowId,
                     option.Cluster.DisplayName,
@@ -334,7 +334,7 @@ public sealed class RowAuthoringWorkflow(
                 .Select(system => (System: system, ResultingLabel: FindAvailableScopedLabel(
                     "Planet", planet.Label, system.Planets.Select(candidate => candidate.Label))))
                 .Where(option => option.ResultingLabel is not null && option.System.Cluster is not null &&
-                    TryCalculateActiveWorld(
+                    GalaxyMapIdentity.TryDeriveActiveWorld(
                         option.System.Cluster.Label,
                         option.System.Label,
                         option.ResultingLabel!,
@@ -387,11 +387,11 @@ public sealed class RowAuthoringWorkflow(
                         system.Label,
                         cluster.Systems.Where(candidate => candidate.RowId != system.RowId)
                             .Select(candidate => candidate.Label));
-                    if (!TryLabelSuffix(cluster.Label, "Cluster", out var clusterNumber) || clusterNumber <= 0 ||
+                    if (!GalaxyMapIdentity.TryLabelSuffix(cluster.Label, "Cluster", out var clusterNumber) || clusterNumber <= 0 ||
                         clusterNumber > GalaxyMapIdentityLimits.MaxClusterLabel ||
-                        !TryLabelSuffix(label, "System", out var systemNumber) ||
+                        !GalaxyMapIdentity.TryLabelSuffix(label, "System", out var systemNumber) ||
                         systemNumber is <= 0 or > GalaxyMapIdentityLimits.MaxSystemLabel ||
-                        system.Planets.Any(planet => !TryCalculateActiveWorld(
+                        system.Planets.Any(planet => !GalaxyMapIdentity.TryDeriveActiveWorld(
                             cluster.Label,
                             label,
                             planet.Label,
@@ -423,7 +423,7 @@ public sealed class RowAuthoringWorkflow(
                         planet.Label,
                         system.Planets.Where(candidate => candidate.RowId != planet.RowId)
                             .Select(candidate => candidate.Label));
-                    if (!TryCalculateActiveWorld(system.Cluster.Label, system.Label, label, out _))
+                    if (!GalaxyMapIdentity.TryDeriveActiveWorld(system.Cluster.Label, system.Label, label, out _))
                     {
                         return WorkflowResult.Failure(
                             "The destination labels cannot produce a valid ActiveWorld ID for this Planet.");
@@ -456,7 +456,7 @@ public sealed class RowAuthoringWorkflow(
     }
 
     public WorkflowResult StageCoordinates(
-        GalaxyMapRow row,
+        GalaxyMapMarker row,
         GalaxyMapLayer layer,
         double x,
         double y,
@@ -469,17 +469,18 @@ public sealed class RowAuthoringWorkflow(
         }
 
         workspace.SetActiveModule(layer.Module);
-        var replacement = layer.Find(row.Key) is { } physical
+        var replacement = layer.Find(row.Key) is GalaxyMapMarker physical
             ? GalaxyMapRowCloner.Clone(physical)
             : GalaxyMapRowCloner.CloneForOverride(row, layer.Module);
-        SetCoordinates(replacement, x, y);
+        replacement.X = x;
+        replacement.Y = y;
         GalaxyMapRowAuthoring.MarkDirty(replacement, "X", "Y");
         return edits.ExecuteMutation(new EditMutationRequest(
             [replacement.Key],
             [replacement.Table],
             () => layer.Upsert(replacement),
             presentation with { SelectionKey = replacement.Key },
-            $"Moved {RowDisplayName(replacement)} to X {x:0.00}, Y {y:0.00}.",
+            $"Moved {replacement.DisplayName} to X {x:0.00}, Y {y:0.00}.",
             IsStructural: false));
     }
 
@@ -523,18 +524,21 @@ public sealed class RowAuthoringWorkflow(
             rows.AddRange(layer.Planets.Where(planet => planet.SystemRowId == system.RowId));
         }
 
-        foreach (var planet in rows.OfType<Planet>().ToArray())
+        var deletingPlanets = rows.OfType<Planet>().ToHashSet();
+        foreach (var planet in deletingPlanets)
         {
             if (layer.PlotPlanets.FirstOrDefault(plot => plot.RowId == planet.RowId) is { } plot)
             {
                 rows.Add(plot);
             }
-            if (layer.Maps.FirstOrDefault(map => map.RowId == planet.MapRowId) is { } map &&
-                !layer.Planets.Any(other => other.RowId != planet.RowId && other.MapRowId == map.RowId))
-            {
-                rows.Add(map);
-            }
         }
+
+        // A map can serve another module, including a currently hidden override.
+        // Only remove owned destinations whose last reference is going away.
+        var linkedIds = deletingPlanets.Select(p => p.MapRowId).Where(id => id >= 0).ToHashSet();
+        linkedIds.ExceptWith(workspace.Layers.SelectMany(l => l.Planets)
+            .Where(p => !deletingPlanets.Contains(p)).Select(p => p.MapRowId));
+        rows.AddRange(layer.Maps.Where(map => linkedIds.Contains(map.RowId)));
 
         var navigation = row is Cluster
             ? NavigationTarget.Galaxy
@@ -561,9 +565,6 @@ public sealed class RowAuthoringWorkflow(
             !layer.Module.IsReadOnly &&
             layer.Find(row.Key) is not null &&
             string.Equals(layer.Module.Tag, row.Origin?.ModuleTag, StringComparison.OrdinalIgnoreCase));
-
-    public GalaxyMapLayer? MovableOwningLayer(GalaxyMapRow row)
-        => WritableOwningLayer(row);
 
     private WorkflowResult CreateFactoryRow(
         GalaxyMapTable table,
@@ -670,27 +671,12 @@ public sealed class RowAuthoringWorkflow(
         }
     }
 
-    private static void SetIdentity(GalaxyMapRow row, CloneRowChange request)
+    private static void SetIdentity(GalaxyMapMarker row, CloneRowChange request)
     {
         row.RowId = request.RowId;
-        switch (row)
-        {
-            case Cluster cluster:
-                cluster.Label = request.Label;
-                cluster.Name = request.Name;
-                cluster.NameText = request.NameText;
-                break;
-            case GalaxySystem system:
-                system.Label = request.Label;
-                system.Name = request.Name;
-                system.NameText = request.NameText;
-                break;
-            case Planet planet:
-                planet.Label = request.Label;
-                planet.Name = request.Name;
-                planet.NameText = request.NameText;
-                break;
-        }
+        row.Label = request.Label;
+        row.Name = request.Name;
+        row.NameText = request.NameText;
     }
 
     private static void ValidateLabel(GalaxyMapRow row, string label)
@@ -703,7 +689,7 @@ public sealed class RowAuthoringWorkflow(
             _ => throw new InvalidOperationException($"{row.Table} rows do not use a numbered galaxy-map label.")
         };
         var minimum = row is Cluster ? GalaxyMapIdentityLimits.MinAuthoredClusterLabel : 1;
-        if (!TryLabelSuffix(label, prefix, out var suffix) || suffix < minimum || suffix > maximum)
+        if (!GalaxyMapIdentity.TryLabelSuffix(label, prefix, out var suffix) || suffix < minimum || suffix > maximum)
         {
             throw new InvalidOperationException(
                 $"Use a {prefix} label from {prefix}{minimum:D2} to {prefix}{maximum:D2}.");
@@ -716,18 +702,7 @@ public sealed class RowAuthoringWorkflow(
         var minimum = string.Equals(prefix, "Cluster", StringComparison.OrdinalIgnoreCase)
             ? GalaxyMapIdentityLimits.MinAuthoredClusterLabel
             : 1;
-        var used = labels
-            .Select(label => TryLabelSuffix(label, prefix, out var suffix) ? suffix : 0)
-            .Where(suffix => suffix is > 0 && suffix <= maximum)
-            .ToHashSet();
-        for (var suffix = minimum; suffix <= maximum; suffix++)
-        {
-            if (!used.Contains(suffix))
-            {
-                return $"{prefix}{suffix:D2}";
-            }
-        }
-        throw new InvalidOperationException(
+        return FindAvailableScopedLabel(prefix, null, labels, minimum) ?? throw new InvalidOperationException(
             $"No {prefix} label is available in the supported {prefix}{minimum:D2}-{prefix}{maximum:D2} range.");
     }
 
@@ -753,21 +728,22 @@ public sealed class RowAuthoringWorkflow(
 
     private static string? FindAvailableScopedLabel(
         string prefix,
-        string preferred,
-        IEnumerable<string> existingLabels)
+        string? preferred,
+        IEnumerable<string> existingLabels,
+        int minimum = 1)
     {
         var maximum = GalaxyMapIdentityLimits.MaxLabel(prefix);
         var used = existingLabels
-            .Select(label => TryLabelSuffix(label, prefix, out var suffix) ? suffix : 0)
+            .Select(label => GalaxyMapIdentity.TryLabelSuffix(label, prefix, out var suffix) ? suffix : 0)
             .Where(suffix => suffix is > 0 && suffix <= maximum)
             .ToHashSet();
-        if (TryLabelSuffix(preferred, prefix, out var preferredSuffix) &&
-            preferredSuffix > 0 && preferredSuffix <= maximum && !used.Contains(preferredSuffix))
+        if (preferred is not null && GalaxyMapIdentity.TryLabelSuffix(preferred, prefix, out var preferredSuffix) &&
+            preferredSuffix >= minimum && preferredSuffix <= maximum && !used.Contains(preferredSuffix))
         {
             return preferred;
         }
 
-        for (var suffix = 1; suffix <= maximum; suffix++)
+        for (var suffix = minimum; suffix <= maximum; suffix++)
         {
             if (!used.Contains(suffix))
             {
@@ -776,56 +752,6 @@ public sealed class RowAuthoringWorkflow(
         }
         return null;
     }
-
-    private static bool TryCalculateActiveWorld(
-        string clusterLabel,
-        string systemLabel,
-        string planetLabel,
-        out int activeWorld)
-        => GalaxyMapIdentity.TryDeriveActiveWorld(
-            clusterLabel, systemLabel, planetLabel, out activeWorld);
-
-    private static bool TryLabelSuffix(string label, string prefix, out int suffix)
-    {
-        suffix = 0;
-        if (!Enum.TryParse<GalaxyMapIdentityKind>(prefix, ignoreCase: true, out var kind))
-        {
-            return false;
-        }
-
-        var parsed = GalaxyMapIdentity.ParseLabelSyntax(label, kind);
-        suffix = parsed.Suffix;
-        return parsed.Status == GalaxyMapLabelParseStatus.Parsed;
-    }
-
-    private static void SetCoordinates(GalaxyMapRow row, double x, double y)
-    {
-        switch (row)
-        {
-            case Cluster cluster:
-                cluster.X = x;
-                cluster.Y = y;
-                break;
-            case GalaxySystem system:
-                system.X = x;
-                system.Y = y;
-                break;
-            case Planet planet:
-                planet.X = x;
-                planet.Y = y;
-                break;
-            default:
-                throw new ArgumentException($"{row.Table} rows do not have map coordinates.", nameof(row));
-        }
-    }
-
-    private static string RowDisplayName(GalaxyMapRow row) => row switch
-    {
-        Cluster cluster => cluster.DisplayName,
-        GalaxySystem system => system.DisplayName,
-        Planet planet => planet.DisplayName,
-        _ => $"{row.Table} row {row.RowId}"
-    };
 
     private static bool IsExpectedOperationFailure(Exception exception)
         => exception is InvalidOperationException or ArgumentException or OverflowException;

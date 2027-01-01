@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
-using System.Windows;
 using System.Windows.Media;
 using LE1GalaxyMapEditor.Infrastructure;
 using LE1GalaxyMapEditor.Models;
@@ -84,6 +83,7 @@ public sealed class InspectorFieldViewModel : ObservableObject
     public bool IsTextEditor => EditorKind is InspectorEditorKind.Text or InspectorEditorKind.Color;
     public bool IsCheckboxEditor => EditorKind == InspectorEditorKind.Checkbox;
     public bool IsDropdownEditor => EditorKind == InspectorEditorKind.Dropdown;
+    public bool IsImageIndex => Name == nameof(Planet.ImageIndex);
     public bool IsColorEditor => EditorKind == InspectorEditorKind.Color;
     public bool? IsChecked
     {
@@ -181,6 +181,36 @@ public sealed class InspectorActionViewModel
     public RelayCommand Command { get; }
 }
 
+public sealed class InspectorRuleViewModel
+{
+    public InspectorRuleViewModel(GalaxyMapRow row, AvailabilityScope scope, bool editable, Action<AvailabilityPreset> apply)
+    {
+        Scope = scope;
+        Current = AvailabilityPreset.Current(row, scope);
+        SetAlways = new RelayCommand(() => apply(new(scope, true)), () => editable);
+        SetNever = new RelayCommand(() => apply(new(scope, false)), () => editable);
+    }
+
+    public AvailabilityScope Scope { get; }
+    public bool? Current { get; }
+    public string Label => Scope switch
+    {
+        AvailabilityScope.Visible => "Visibility",
+        AvailabilityScope.Usable => "Selection",
+        _ => "Use button"
+    };
+    public string AlwaysLabel => Scope == AvailabilityScope.Visible ? "Visible" : "Enabled";
+    public string NeverLabel => Scope == AvailabilityScope.Visible ? "Hidden" : "Disabled";
+    public string Description => Scope switch
+    {
+        AvailabilityScope.Visible => "Show or hide the marker.",
+        AvailabilityScope.Usable => "Allow or prevent selection of the object.",
+        _ => "Control the planet interaction button independently of selection."
+    };
+    public RelayCommand SetAlways { get; }
+    public RelayCommand SetNever { get; }
+}
+
 public sealed class InspectorSectionViewModel : ObservableObject
 {
     private bool _isExpanded;
@@ -190,11 +220,16 @@ public sealed class InspectorSectionViewModel : ObservableObject
         IEnumerable<InspectorFieldViewModel>? fields = null,
         IEnumerable<InspectorActionViewModel>? actions = null,
         string detail = "",
-        bool isExpanded = true)
+        bool isExpanded = true,
+        IReadOnlyList<InspectorRuleViewModel>? rules = null)
     {
         Title = title;
         Fields = new ObservableCollection<InspectorFieldViewModel>(fields ?? []);
         Actions = new ObservableCollection<InspectorActionViewModel>(actions ?? []);
+        Rules = rules ?? [];
+        var columns = Rules.SelectMany(rule => AvailabilityPreset.Columns(rule.Scope)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        RuleFields = Fields.Where(item => columns.Contains(item.Name)).ToArray();
+        EditorFields = columns.Count == 0 ? Fields : Fields.Where(item => !columns.Contains(item.Name)).ToArray();
         Detail = detail;
         _isExpanded = isExpanded;
     }
@@ -204,18 +239,20 @@ public sealed class InspectorSectionViewModel : ObservableObject
     public bool IsExpanded { get => _isExpanded; set => SetProperty(ref _isExpanded, value); }
     public ObservableCollection<InspectorFieldViewModel> Fields { get; }
     public ObservableCollection<InspectorActionViewModel> Actions { get; }
+    public IReadOnlyList<InspectorRuleViewModel> Rules { get; }
+    public IReadOnlyList<InspectorFieldViewModel> RuleFields { get; }
+    public IReadOnlyList<InspectorFieldViewModel> EditorFields { get; }
+    public bool HasRules => RuleFields.Count != 0;
+    public bool HasCustomRules => Rules.Any(rule => rule.Current is null);
 }
 
 public sealed class PropertyInspectorViewModel : ObservableObject
 {
-    public static GridLength LabelColumnWidth { get; } = new(146);
-
     private readonly IInspectorPresentationWorkflow _workflow;
     private readonly GalaxyMapTlkService? _tlk;
     private readonly Func<GalaxyMapModule, MELocalization> _localeForModule;
     private string _title = "Nothing selected";
     private string _subtitle = "Select an item in the hierarchy or on the map.";
-    private bool _hasSelection;
     private bool _currentEditable = true;
     private GalaxyMapTable _currentTable;
     private GalaxyMapRow? _currentRow;
@@ -233,13 +270,59 @@ public sealed class PropertyInspectorViewModel : ObservableObject
     public ObservableCollection<InspectorSectionViewModel> Sections { get; } = [];
     public string Title { get => _title; private set => SetProperty(ref _title, value); }
     public string Subtitle { get => _subtitle; private set => SetProperty(ref _subtitle, value); }
-    public bool HasSelection { get => _hasSelection; private set => SetProperty(ref _hasSelection, value); }
+
+    private string _filter = string.Empty;
+    internal GalaxyMapRow? InspectedRow => _currentRow;
+    public GalaxyMapRowKey? CurrentKey => _currentRow?.Key;
+    public bool HasRow => _currentRow is not null;
+    public string Filter
+    {
+        get => _filter;
+        set
+        {
+            if (SetProperty(ref _filter, value ?? string.Empty)) OnPropertyChanged(nameof(VisibleSections));
+        }
+    }
+
+    public IReadOnlyList<InspectorSectionViewModel> VisibleSections
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Filter)) return Sections;
+            var terms = Filter.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var visible = new List<InspectorSectionViewModel>();
+            foreach (var section in Sections)
+            {
+                bool Match(string label) => terms.All(term => label.Contains(term, StringComparison.OrdinalIgnoreCase));
+                var fields = section.Fields.Where(item => Match($"{section.Title} {item.Name} {item.DisplayName}"));
+                var actions = section.Actions.Where(action => Match($"{section.Title} {action.Label}"));
+                var rules = section.Rules.Where(rule =>
+                    Match($"{section.Title} {rule.Label} {rule.AlwaysLabel} {rule.NeverLabel} {rule.Scope} always never")).ToArray();
+                // A direct column query still shows the individual raw editor.
+                var filtered = new InspectorSectionViewModel(section.Title, fields, actions, section.Detail, rules: rules);
+                if (filtered.Fields.Count + filtered.Actions.Count + filtered.Rules.Count > 0) visible.Add(filtered);
+            }
+            return visible;
+        }
+    }
+
+    private void ChangeRow(GalaxyMapRow? row)
+    {
+        var changed = CurrentKey != row?.Key;
+        _currentRow = row;
+        OnPropertyChanged(nameof(InspectedRow));
+        if (changed)
+        {
+            Filter = string.Empty;
+            OnPropertyChanged(nameof(CurrentKey));
+            OnPropertyChanged(nameof(HasRow));
+        }
+    }
 
     public void InspectGalaxy()
     {
         Sections.Clear();
-        _currentRow = null;
-        HasSelection = true;
+        ChangeRow(null);
         Title = "The Milky Way";
         Subtitle = "Galaxy overview";
     }
@@ -247,10 +330,9 @@ public sealed class PropertyInspectorViewModel : ObservableObject
     public void Inspect(GalaxyMapRow? row, bool? isEditable = null)
     {
         Sections.Clear();
-        HasSelection = row is not null;
         _currentEditable = isEditable ?? _workflow.CanEdit;
         _currentTable = row?.Table ?? default;
-        _currentRow = row;
+        ChangeRow(row);
 
         if (row is null)
         {
@@ -277,7 +359,8 @@ public sealed class PropertyInspectorViewModel : ObservableObject
                 AddPlanet(planet);
                 break;
             case PlotPlanetEntry plotPlanet:
-                Title = plotPlanet.NameText;
+                Title = _tlk?.MapName(_localeForModule(plotPlanet.Origin?.Module ?? GalaxyMapModule.BaseGame),
+                    plotPlanet.Name) ?? plotPlanet.NameText;
                 Subtitle = DescribeRow(plotPlanet, "PlotPlanet");
                 AddPlotPlanet(plotPlanet, "PlotPlanet", true);
                 break;
@@ -292,6 +375,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
                 AddRelay(relay);
                 break;
         }
+        if (!string.IsNullOrWhiteSpace(Filter)) OnPropertyChanged(nameof(VisibleSections));
     }
 
     public void RefreshIdentityEditability()
@@ -477,11 +561,9 @@ public sealed class PropertyInspectorViewModel : ObservableObject
         Sections.Add(new InspectorSectionViewModel(
             "Visibility and usability",
             availabilityFields,
-            [new InspectorActionViewModel(
-                "Set these rules to Always",
-                () => SetAvailabilityAlways(row, availability),
-                "Writes each independent triplet as 1 / 974 / 1.")],
-            "Visibility, object interaction and use-button rules are independent three-part rules."));
+            AvailabilityActions(row),
+            "Visibility, object interaction and use-button rules are independent three-part rules.",
+            rules: CreateRules(row)));
         AddExtraFields(row, "Destination / unused internals", destinationInternals, isExpanded: false,
             detail: "Rare or unverified fields kept available without cluttering routine editing.");
         AddExtraFields(row, "Legacy event routing", legacyEvents, isExpanded: false,
@@ -508,18 +590,22 @@ public sealed class PropertyInspectorViewModel : ObservableObject
 
         if (fields.Count > 0)
         {
-            var actions = new List<InspectorActionViewModel>();
-            if (!forceReadOnly && names.All(IsAvailabilityField))
-            {
-                actions.Add(new InspectorActionViewModel(
-                    "Set these rules to Always",
-                    () => SetAvailabilityAlways(row, names),
-                    "Writes each independent triplet as 1 / 974 / 1.",
-                    isPrimary: false));
-            }
-            Sections.Add(new InspectorSectionViewModel(title, fields, actions, detail, isExpanded));
+            var hasRules = !forceReadOnly && names.All(IsAvailabilityField);
+            Sections.Add(new InspectorSectionViewModel(title, fields, hasRules ? AvailabilityActions(row) : [],
+                detail, isExpanded, hasRules ? CreateRules(row) : []));
         }
     }
+
+    private IReadOnlyList<InspectorRuleViewModel> CreateRules(GalaxyMapRow row) =>
+        Enum.GetValues<AvailabilityScope>()
+            .Where(scope => (scope != AvailabilityScope.UsablePlanet || row is Planet) &&
+                            AvailabilityPreset.Columns(scope).All(row.ExtraFields.ContainsKey))
+            .Select(scope => new InspectorRuleViewModel(row, scope, _currentEditable,
+                preset => ApplyAvailability(row, preset))).ToArray();
+
+    private IReadOnlyList<InspectorActionViewModel> AvailabilityActions(GalaxyMapRow row) =>
+        _currentEditable ? [new InspectorActionViewModel("Set these rules to Always",
+            () => ApplyAvailability(row, new(null, true)), "Set all three-part rules to 1 / 974 / 1.")] : [];
 
     private IReadOnlyList<InspectorFieldViewModel> CreateExtraFields(
         GalaxyMapRow row,
@@ -533,6 +619,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
                 {
                     return error;
                 }
+                if (row.ExtraFields[name] == value) return null;
                 _workflow.BeginEdit();
                 SetManaged(row, $"ExtraFields[{name}]", value, () => row.SetExtraField(name, value));
                 return null;
@@ -551,19 +638,10 @@ public sealed class PropertyInspectorViewModel : ObservableObject
             "Raw columns retained for compatibility with imported tables and unusual mods.", forceReadOnly);
     }
 
-    private static string[] AvailabilityFields(bool includeUseButton)
-    {
-        var fields = new List<string>
-        {
-            "VisibleConditional", "VisibleFunction", "VisibleParameter",
-            "UsableConditional", "UsableFunction", "UsableParameter"
-        };
-        if (includeUseButton)
-        {
-            fields.AddRange(["UsablePlanetConditional", "UsablePlanetFunction", "UsablePlanetParameter"]);
-        }
-        return fields.ToArray();
-    }
+    private static string[] AvailabilityFields(bool includeUseButton) =>
+        Enum.GetValues<AvailabilityScope>()
+            .Where(scope => includeUseButton || scope != AvailabilityScope.UsablePlanet)
+            .SelectMany(AvailabilityPreset.Columns).ToArray();
 
     private void SetManaged<T>(GalaxyMapRow row, string propertyName, T value, Action fallback)
     {
@@ -573,31 +651,38 @@ public sealed class PropertyInspectorViewModel : ObservableObject
         }
     }
 
-    private void SetAvailabilityAlways(GalaxyMapRow row, IReadOnlyList<string> fields)
+    private void ApplyAvailability(GalaxyMapRow row, AvailabilityPreset preset)
     {
+        if (!_currentEditable || !ReferenceEquals(row, _currentRow)) return;
+        if (!preset.Values(row).Any(pair => row.ExtraFields[pair.Column] != pair.Value) &&
+            (row is not Planet { PlotPlanet: { } plot } ||
+             !preset.Values(plot).Any(pair => plot.ExtraFields[pair.Column] != pair.Value))) return;
         _workflow.BeginEdit();
-        if (_workflow.ApplyManagedEdit(row, "AvailabilityAlways", fields.ToArray()))
-        {
-            return;
-        }
+        if (_workflow.ApplyManagedEdit(row, AvailabilityPreset.PropertyName, preset)) return;
 
-        foreach (var field in fields)
-        {
-            row.SetExtraField(field, field.EndsWith("Function", StringComparison.OrdinalIgnoreCase) ? "974" : "1");
-        }
+        foreach (var (column, token) in preset.Values(row)) row.SetExtraField(column, token);
+        Inspect(row, _currentEditable);
     }
 
     private static bool IsAvailabilityField(string name)
         => name.StartsWith("Visible", StringComparison.OrdinalIgnoreCase) ||
            name.StartsWith("Usable", StringComparison.OrdinalIgnoreCase);
 
+    private void SetIfChanged<T>(Func<T> getter, Action<T> setter, T value)
+    {
+        // "0116" and "116" are the same index. A no-op setter emits no change
+        // notification to complete a checkpoint and must not consume Redo.
+        if (EqualityComparer<T>.Default.Equals(getter(), value)) return;
+        _workflow.BeginEdit();
+        setter(value);
+    }
+
     private InspectorFieldViewModel Text(
         string name, Func<string> getter, Action<string> setter, bool isMain = true)
         => new(name, getter(), isMain, IsReadOnly(name), value =>
         {
             if (ValidateCurrent(name, value) is { } error) return error;
-            _workflow.BeginEdit();
-            setter(value);
+            SetIfChanged(getter, setter, value);
             return null;
         }, metadata: Metadata(name));
 
@@ -615,7 +700,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
             }
 
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed);
+            SetIfChanged(getter, setter, parsed);
             return null;
         }, metadata: Metadata(name));
 
@@ -648,8 +733,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
                     return error;
                 }
 
-                _workflow.BeginEdit();
-                setter(parsed);
+                SetIfChanged(getter, setter, parsed);
                 return null;
             }, metadata: GalaxyMapPropertyCatalog.Get(row.Table, columnName),
             readOnlyProvider: () => IsIdentityReadOnly(row, columnName));
@@ -665,7 +749,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
             if (string.IsNullOrWhiteSpace(value))
             {
                 if (ValidateCurrent(name, null) is { } nullError) return nullError;
-                _workflow.BeginEdit(); setter(null);
+                SetIfChanged(getter, setter, null);
                 return null;
             }
 
@@ -675,7 +759,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
             }
 
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed);
+            SetIfChanged(getter, setter, parsed);
             return null;
         }, metadata: Metadata(name));
 
@@ -695,7 +779,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
             }
 
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed);
+            SetIfChanged(getter, setter, parsed);
             return null;
         }, metadata: Metadata(name));
 
@@ -704,7 +788,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
         {
             var parsed = value == "1" ? 1 : 0;
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed); return null;
+            SetIfChanged(getter, setter, parsed); return null;
         }, InspectorEditorKind.Checkbox,
             metadata: Metadata(name));
 
@@ -713,7 +797,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
         {
             if (!int.TryParse(value, out var parsed)) return "Choose a value.";
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed); return null;
+            SetIfChanged(getter, setter, parsed); return null;
         }, InspectorEditorKind.Dropdown, options,
             Metadata(name));
 
@@ -723,11 +807,11 @@ public sealed class PropertyInspectorViewModel : ObservableObject
             if (value.Length == 0)
             {
                 if (ValidateCurrent(name, null) is { } nullError) return nullError;
-                _workflow.BeginEdit(); setter(null); return null;
+                SetIfChanged(getter, setter, null); return null;
             }
             if (!int.TryParse(value, out var parsed)) return "Choose a value.";
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed); return null;
+            SetIfChanged(getter, setter, parsed); return null;
         }, InspectorEditorKind.Dropdown, options,
             Metadata(name));
 
@@ -736,7 +820,7 @@ public sealed class PropertyInspectorViewModel : ObservableObject
         {
             if (!long.TryParse(value, out var parsed)) return "Enter a packed 32-bit colour.";
             if (ValidateCurrent(name, parsed) is { } error) return error;
-            _workflow.BeginEdit(); setter(parsed); return null;
+            SetIfChanged(getter, setter, parsed); return null;
         }, InspectorEditorKind.Color,
             metadata: Metadata(name));
 

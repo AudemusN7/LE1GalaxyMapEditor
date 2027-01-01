@@ -9,15 +9,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="LegendaryExplorerCore">
+      <HintPath>..\..\src\LE1GalaxyMapEditor\lib\LegendaryExplorerCore\LegendaryExplorerCore.dll</HintPath>
+    </Reference>
     <ProjectReference Include="..\..\src\LE1GalaxyMapEditor\LE1GalaxyMapEditor.csproj" />
-
-    <!-- Project-reference content is not copied transitively. Use the same
-         external resource layout as the installed editor. -->
-    <None Include="..\..\src\LE1GalaxyMapEditor\resources\data\*.csv"
-          Link="resources\data\%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\LE1GalaxyMapEditor\resources\planet-designer\**\*"
-          Link="resources\planet-designer\%(RecursiveDir)%(Filename)%(Extension)"
-          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

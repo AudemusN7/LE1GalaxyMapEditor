@@ -6,6 +6,13 @@ namespace LE1GalaxyMapEditor.Services;
 /// <summary>Check references after composition so DLC rows can refer to lower layers.</summary>
 public sealed class GalaxyMapValidator
 {
+    private static readonly (string Conditional, string Function, string Parameter)[] AvailabilityColumns =
+    [
+        ("VisibleConditional", "VisibleFunction", "VisibleParameter"),
+        ("UsableConditional", "UsableFunction", "UsableParameter"),
+        ("UsablePlanetConditional", "UsablePlanetFunction", "UsablePlanetParameter")
+    ];
+
     private static readonly string[] PackedPlanetAppearanceColumns = PlanetAppearanceSchema.Properties
         .Where(property => property.Editor == PlanetAppearanceEditorKind.PackedColor)
         .SelectMany(property => property.Columns)
@@ -139,22 +146,24 @@ public sealed class GalaxyMapValidator
 
         foreach (var layer in workspace.Layers)
         {
+            var active = ReferenceEquals(layer.Module, workspace.ActiveModule);
             foreach (var table in Enum.GetValues<GalaxyMapTable>())
             {
                 var rows = layer.Rows(table).ToArray();
                 ValidatePhysicalOrder(layer, table, diagnostics);
                 ValidateLayerSchema(layer, table, rows.Length, canonicalSchemas.GetValueOrDefault(table), diagnostics);
 
-                foreach (var duplicate in rows.GroupBy(row => row.RowId).Where(group => group.Count() > 1))
+                foreach (var (id, count) in rows.CountBy(row => row.RowId))
                 {
+                    if (count == 1) continue;
                     diagnostics.Add(new ValidationDiagnostic(
                         "ID-DUPLICATE-LAYER",
                         ValidationSeverity.Error,
-                        $"{layer.Module.Tag} contains {duplicate.Count()} {table} rows with ID {duplicate.Key}. " +
+                        $"{layer.Module.Tag} contains {count} {table} rows with ID {id}. " +
                         "Same-ID overrides are valid only across different layers.",
                         layer.Module.Tag,
                         table.ToString(),
-                        duplicate.Key));
+                        id));
                 }
 
                 foreach (var row in rows)
@@ -173,6 +182,9 @@ public sealed class GalaxyMapValidator
 
                     if (hasLowerRow)
                     {
+                        // FocusOnActiveEdit omits advice for inactive layers.
+                        // Avoid building a diagnostic string per inherited row.
+                        if (!active) continue;
                         if (lowerModule!.IsBaseGame)
                         {
                             AddForRow(diagnostics, row, "ID-BASEGAME-OVERRIDE", ValidationSeverity.Info,
@@ -357,7 +369,6 @@ public sealed class GalaxyMapValidator
         var clusters = FirstById(document.Clusters);
         var systems = FirstById(document.Systems);
         var planets = FirstById(document.Planets);
-        var plotPlanets = FirstById(document.PlotPlanets);
         var maps = FirstById(document.Maps);
 
         ValidateClusters(document.Clusters, diagnostics);
@@ -366,10 +377,6 @@ public sealed class GalaxyMapValidator
         ValidatePlotPlanets(document.PlotPlanets, planets, diagnostics);
         ValidateMapLinks(document.Planets, maps, diagnostics);
         ValidateRelays(document.Relays, document.Clusters, diagnostics);
-
-        // Ensure the dictionaries are actually exercised here so a future validator change
-        // does not accidentally omit effective-table duplicate checks.
-        _ = plotPlanets;
     }
 
     private static void ValidateEffectiveIds(
@@ -701,11 +708,8 @@ public sealed class GalaxyMapValidator
         GalaxyMapRow row,
         ICollection<ValidationDiagnostic> diagnostics)
     {
-        foreach (var prefix in new[] { "Visible", "Usable", "UsablePlanet" })
+        foreach (var (conditionalName, functionName, parameterName) in AvailabilityColumns)
         {
-            var conditionalName = $"{prefix}Conditional";
-            var functionName = $"{prefix}Function";
-            var parameterName = $"{prefix}Parameter";
             if (!row.ExtraFields.ContainsKey(conditionalName) &&
                 !row.ExtraFields.ContainsKey(functionName) &&
                 !row.ExtraFields.ContainsKey(parameterName))

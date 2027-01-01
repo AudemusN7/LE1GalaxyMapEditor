@@ -180,8 +180,7 @@ public sealed class RelayWorkflow(EditorSession session, EditSessionService edit
                 $"Relay row {relay.RowId} no longer contains {source.DisplayName}'s endpoint code.");
         }
 
-        physical.Origin = new GalaxyMapRowOrigin(targetModule, workspace.GetOverrideChain(relay.Key).Any(
-            candidate => !string.Equals(candidate.Origin?.ModuleTag, targetModule.Tag, StringComparison.OrdinalIgnoreCase)));
+        physical.Origin = workspace.OriginFor(relay.Key, targetModule);
         GalaxyMapRowAuthoring.EnsureSnapshot(physical).MarkDirty(dirtyColumn);
         var result = edits.ExecuteMutation(new EditMutationRequest(
             [relay.Key],

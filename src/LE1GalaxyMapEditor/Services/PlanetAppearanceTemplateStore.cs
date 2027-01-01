@@ -38,10 +38,7 @@ public sealed class PlanetAppearanceTemplateStore
 
     public PlanetAppearanceTemplateStore(string? folder = null)
     {
-        _folder = folder ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "LE1GalaxyMapEditor",
-            "PlanetTemplates");
+        _folder = folder ?? EditorStorage.PathFor("PlanetTemplates");
     }
 
     public IReadOnlyList<string> Warnings => _warnings;

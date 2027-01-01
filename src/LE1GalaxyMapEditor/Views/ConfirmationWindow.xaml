@@ -1,4 +1,4 @@
-<Window x:Class="LE1GalaxyMapEditor.Views.ConfirmationWindow"
+<Window FontFamily="{StaticResource BodyFont}" x:Class="LE1GalaxyMapEditor.Views.ConfirmationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Width="470"
@@ -19,10 +19,10 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
-            <TextBlock Text="CONFIRM ACTION"
+            <TextBlock FontFamily="{StaticResource HeaderFont}" Text="CONFIRM ACTION"
                        Foreground="{StaticResource WarningBrush}"
                        FontSize="11"
-                       FontWeight="Bold" />
+                       FontWeight="Normal" />
             <TextBlock x:Name="MessageText"
                        Grid.Row="1"
                        Margin="0,10,0,22"

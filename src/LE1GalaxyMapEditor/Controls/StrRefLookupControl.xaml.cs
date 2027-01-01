@@ -1,12 +1,29 @@
 using System.Windows;
 using System.Windows.Controls;
 using LE1GalaxyMapEditor.Services;
+using LE1GalaxyMapEditor.ViewModels;
 using LegendaryExplorerCore.Packages;
 
 namespace LE1GalaxyMapEditor.Controls;
 
 public partial class StrRefLookupControl : UserControl
 {
+    public static readonly DependencyProperty EditorProperty = DependencyProperty.Register(
+        nameof(Editor), typeof(MainViewModel), typeof(StrRefLookupControl),
+        new PropertyMetadata(null, PresentationPropertyChanged));
+
+    public MainViewModel? Editor
+    {
+        get => (MainViewModel?)GetValue(EditorProperty);
+        set => SetValue(EditorProperty, value);
+    }
+
+    private void Edit_Click(object sender, RoutedEventArgs args)
+    {
+        LookupButton.IsChecked = false;
+        Editor?.OpenTlkEditor(StringRefText);
+    }
+
     public static readonly DependencyProperty StringRefTextProperty = DependencyProperty.Register(
         nameof(StringRefText),
         typeof(string),
@@ -70,6 +87,7 @@ public partial class StrRefLookupControl : UserControl
         {
             return;
         }
+        EditButton.Visibility = Editor is null ? Visibility.Collapsed : Visibility.Visible;
         var presentation = Presentation ?? GalaxyMapStrRefPresenter.Present(TlkService, Locale, StringRefText);
         StateText.Text = presentation.State;
         ValueText.Text = presentation.Text;

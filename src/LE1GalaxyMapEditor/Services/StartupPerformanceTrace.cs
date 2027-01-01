@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.Reflection;
+using LE1GalaxyMapEditor.Infrastructure;
 
 namespace LE1GalaxyMapEditor.Services;
 
@@ -82,19 +82,15 @@ internal sealed class StartupPerformanceTrace
     {
         try
         {
-            var logDirectory = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "LE1GalaxyMapEditor",
-                "Logs");
+            var logDirectory = EditorStorage.PathFor("Logs");
             Directory.CreateDirectory(logDirectory);
             var logPath = Path.Combine(logDirectory, $"startup-{DateTime.Now:yyyyMMdd-HHmmss-fff}.log");
 
-            var assembly = Assembly.GetExecutingAssembly().GetName();
             var lines = new List<string>
             {
                 "LE1 Galaxy Map Editor startup performance trace",
                 $"Recorded: {DateTimeOffset.Now:O}",
-                $"Version: {assembly.Version}",
+                $"Version: {ApplicationInfo.Version}",
                 $"Runtime: {Environment.Version}",
                 $"OS: {Environment.OSVersion}",
                 $"Process path: {Environment.ProcessPath ?? "Unknown"}",

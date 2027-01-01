@@ -109,6 +109,9 @@ public sealed class HierarchyNavigationCoordinator : IDisposable
         }
 
         var canPreserveHierarchy = preserveHierarchy && CanRetargetHierarchy(document);
+        var expanded = !canPreserveHierarchy && _document is not null
+            ? _nodesByKey.Where(pair => pair.Value.IsExpanded).Select(pair => pair.Key).ToHashSet()
+            : null;
         _document = document;
         foreach (var row in AllRows(document))
         {
@@ -122,6 +125,11 @@ public sealed class HierarchyNavigationCoordinator : IDisposable
         else
         {
             BuildHierarchy();
+            if (expanded is not null)
+            {
+                foreach (var expandedKey in expanded)
+                    if (_nodesByKey.TryGetValue(expandedKey, out var expandedNode)) expandedNode.IsExpanded = true;
+            }
         }
 
         if (navigation.SystemRowId is { } systemId &&
@@ -144,8 +152,14 @@ public sealed class HierarchyNavigationCoordinator : IDisposable
         {
             SelectNodeCore(node);
         }
+        else if (selectionKey is { } standalone && _session.Workspace?.Resolve(standalone) is { } row)
+        {
+            InspectStandalone(row);
+        }
         else
         {
+            _selectedNode?.SetSelectedSilently(false);
+            _selectedNode = null;
             ClearRowInstanceTabs();
             _inspector.Inspect(null);
         }
@@ -194,6 +208,18 @@ public sealed class HierarchyNavigationCoordinator : IDisposable
 
         SelectNodeCore(node);
         return true;
+    }
+
+    public void InspectStandalone(GalaxyMapRow row)
+    {
+        _selectedNode?.SetSelectedSilently(false);
+        _selectedNode = null;
+        PreferredInstanceTag = null;
+        InspectPhysicalInstance = false;
+        ClearRowInstanceTabs();
+        NavigateGalaxy();
+        _inspector.Inspect(row);
+        OnChanged();
     }
 
     public void RefreshInspector(GalaxyMapRow row) => ShowInspectorForRow(row);
@@ -483,6 +509,8 @@ public sealed class HierarchyNavigationCoordinator : IDisposable
             {
                 var isWritablePhysical = physical.Origin?.Module is { IsReadOnly: false, IsBaseGame: false };
                 var inspectionRow = isWritablePhysical ? physical : GalaxyMapRowCloner.Clone(physical);
+                if (!isWritablePhysical && physical is GalaxyMapMarker marker && inspectionRow is GalaxyMapMarker inspectionMarker)
+                    inspectionMarker.TlkName = marker.TlkName;
                 HydrateInspectionRelationships(inspectionRow, effectiveRow);
                 _inspectedPhysicalRow = inspectionRow;
                 var canCreateOverride = _session.Workspace?.Modules.Any(module => !module.IsReadOnly) == true;
@@ -572,17 +600,21 @@ public sealed class HierarchyNavigationCoordinator : IDisposable
 
     private void OnChanged() => Changed?.Invoke(this, EventArgs.Empty);
 
-    private static void HydrateInspectionRelationships(GalaxyMapRow physical, GalaxyMapRow effective)
+    private void HydrateInspectionRelationships(GalaxyMapRow physical, GalaxyMapRow effective)
     {
+        // A lower layer can point at a different parent or landing map.
+        // Resolve its own foreign keys against the currently mounted rows.
+        if (_session.Document is not { } document) return;
         switch (physical, effective)
         {
-            case (GalaxySystem physicalSystem, GalaxySystem effectiveSystem):
-                physicalSystem.Cluster = effectiveSystem.Cluster;
+            case (GalaxySystem physicalSystem, GalaxySystem):
+                physicalSystem.Cluster = document.ClustersByRowId.GetValueOrDefault(physicalSystem.ClusterRowId);
                 break;
             case (Planet physicalPlanet, Planet effectivePlanet):
-                physicalPlanet.System = effectivePlanet.System;
+                physicalPlanet.System = document.SystemsByRowId.GetValueOrDefault(physicalPlanet.SystemRowId);
                 physicalPlanet.PlotPlanet = effectivePlanet.PlotPlanet;
-                physicalPlanet.LinkedMap = effectivePlanet.LinkedMap;
+                physicalPlanet.LinkedMap = physicalPlanet.MapRowId < 0 ? null :
+                    document.MapsByRowId.GetValueOrDefault(physicalPlanet.MapRowId);
                 break;
             case (RelayConnection physicalRelay, RelayConnection effectiveRelay):
                 physicalRelay.StartCluster = effectiveRelay.StartCluster;

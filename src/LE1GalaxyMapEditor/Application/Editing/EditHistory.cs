@@ -29,7 +29,6 @@ public sealed class EditHistory
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
     public int UndoCount => _undo.Count;
-    public int RedoCount => _redo.Count;
 
     internal void PushUndo(EditorHistoryState state) => Push(_undo, state);
     internal void PushRedo(EditorHistoryState state) => Push(_redo, state);

@@ -75,6 +75,9 @@ internal static partial class Program
         Wpf("Square viewport and coordinate grid definitions", SquareViewportAndGridDefinitions);
         Fast("Texture mapping ignores PNG alpha", TextureMappingIgnoresPngAlpha);
         Integration("Hierarchy navigation semantics", HierarchyNavigationSemantics);
+        Integration("Finder preserves table and row identity", FinderPreservesIdentity);
+        Fast("Inspector filter retains field state", InspectorFilterPreservesEditBuffer);
+        Pcc("2DA navigation, comparison, Undo and PCC reopen", TableJumpPccRoundTrip);
         Integration("Contextual add actions follow the active view", ContextualAddActionsFollowActiveView);
         Wpf("Relay layer observes collection changes", RelayLayerObservesCollectionChanges);
         Fast("Duplicate row IDs are rejected", DuplicateRowIdsAreRejected);
@@ -121,30 +124,18 @@ internal static partial class Program
         return tests;
     }
 
-    private static string FindTextureDirectory()
+    // Generate deterministic, non-uniform pixels so rendering tests see texture motion.
+    private static byte[] TestImage(bool jpeg = false)
     {
-        foreach (var startingPath in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
-        {
-            var directory = new DirectoryInfo(startingPath);
-            while (directory is not null)
-            {
-                var candidate = Path.Combine(
-                    directory.FullName,
-                    "src",
-                    "LE1GalaxyMapEditor",
-                    "resources",
-                    "planet-designer",
-                    "Textures");
-                if (File.Exists(Path.Combine(candidate, "stars_bg.jpg")))
-                {
-                    return candidate;
-                }
-
-                directory = directory.Parent;
-            }
-        }
-
-        throw new DirectoryNotFoundException("Could not locate the project texture resources.");
+        const int size = 128;
+        var pixels = new byte[size * size * 4];
+        new Random(42).NextBytes(pixels);
+        var bitmap = BitmapSource.Create(size, size, 96, 96, PixelFormats.Bgra32, null, pixels, size * 4);
+        BitmapEncoder encoder = jpeg ? new JpegBitmapEncoder() : new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var stream = new MemoryStream();
+        encoder.Save(stream);
+        return stream.ToArray();
     }
 
     private static bool HasVanillaTexturePackage()

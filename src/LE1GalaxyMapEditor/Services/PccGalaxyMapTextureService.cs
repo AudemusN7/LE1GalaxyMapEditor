@@ -24,9 +24,6 @@ public sealed class PccGalaxyMapTextureService
 
     public IReadOnlyList<string> Diagnostics { get; private set; } = [];
 
-    public IReadOnlyList<PackageTextureReference> Enumerate(GalaxyMapModule module)
-        => Enumerate([module]);
-
     public IReadOnlyList<PackageTextureReference> Enumerate(IEnumerable<GalaxyMapModule> modules)
     {
         ArgumentNullException.ThrowIfNull(modules);
@@ -52,9 +49,6 @@ public sealed class PccGalaxyMapTextureService
             .ToArray();
     }
 
-    public PackageTextureReference? Resolve(GalaxyMapModule module, string? reference)
-        => Resolve([module], reference);
-
     public PackageTextureReference? Resolve(IEnumerable<GalaxyMapModule> modules, string? reference)
     {
         ArgumentNullException.ThrowIfNull(modules);
@@ -63,6 +57,11 @@ public sealed class PccGalaxyMapTextureService
             return null;
         }
         var normalizedReference = reference.Trim();
+        const string textureClass = "Texture2D'";
+        if (normalizedReference.Length > textureClass.Length &&
+            normalizedReference.StartsWith(textureClass, StringComparison.OrdinalIgnoreCase) &&
+            normalizedReference.EndsWith('\''))
+            normalizedReference = normalizedReference[textureClass.Length..^1];
         var diagnostics = new List<string>();
         var packagePaths = CandidatePackages(modules.ToArray(), normalizedReference, diagnostics).ToArray();
         foreach (var packagePath in packagePaths)
@@ -90,7 +89,16 @@ public sealed class PccGalaxyMapTextureService
             }
         }
 
-        var objectName = normalizedReference.Split('.').Last();
+        // A fully qualified path identifies a particular object. A unique
+        // leaf in another package is not proof that the requested asset exists.
+        if (normalizedReference.Contains('.'))
+        {
+            diagnostics.Add($"Texture2D export '{normalizedReference}' was not found in the registered PCCs.");
+            Diagnostics = diagnostics;
+            return null;
+        }
+
+        var objectName = normalizedReference;
         var fallbackMatches = new List<PackageTextureReference>();
         foreach (var packagePath in packagePaths)
         {
@@ -121,24 +129,18 @@ public sealed class PccGalaxyMapTextureService
         return null;
     }
 
-    public byte[]? DecodePng(PackageTextureReference texture)
-    {
-        ArgumentNullException.ThrowIfNull(texture);
-        return DecodePng([texture]).GetValueOrDefault(texture);
-    }
-
-    public IReadOnlyDictionary<PackageTextureReference, byte[]> DecodePng(
-        IEnumerable<PackageTextureReference> textures)
+    internal IReadOnlyDictionary<PackageTextureReference, TexturePixels> DecodePixels(
+        IEnumerable<PackageTextureReference> textures, bool preferMips = false)
     {
         ArgumentNullException.ThrowIfNull(textures);
         var requested = textures.Distinct().ToArray();
-        var decoded = new Dictionary<PackageTextureReference, byte[]>();
+        var decoded = new Dictionary<PackageTextureReference, TexturePixels>();
         var diagnostics = new List<string>();
         foreach (var packageGroup in requested.GroupBy(
                      texture => texture.PackagePath,
                      StringComparer.OrdinalIgnoreCase))
         {
-            DecodePackage(packageGroup.Key, packageGroup.ToArray(), decoded, diagnostics);
+            DecodePackage(packageGroup.Key, packageGroup.ToArray(), preferMips, decoded, diagnostics);
         }
         Diagnostics = diagnostics;
         return decoded;
@@ -147,13 +149,15 @@ public sealed class PccGalaxyMapTextureService
     private static void DecodePackage(
         string packagePath,
         IReadOnlyList<PackageTextureReference> textures,
-        IDictionary<PackageTextureReference, byte[]> decoded,
+        bool preferMips,
+        IDictionary<PackageTextureReference, TexturePixels> decoded,
         ICollection<string> diagnostics)
     {
         try
         {
-            using var package = MEPackageHandler.OpenLE1Package(packagePath, forceLoadFromDisk: true);
-            var exports = package.Exports.Where(IsTextureExport)
+            var requested = textures.Select(texture => texture.ExportUIndex).ToHashSet();
+            using var package = OpenTexturePackage(packagePath, export => requested.Contains(export.UIndex));
+            var exports = package.Exports.Where(export => requested.Contains(export.UIndex) && IsTextureExport(export))
                 .ToDictionary(export => export.UIndex);
             foreach (var texture in textures)
             {
@@ -176,7 +180,7 @@ public sealed class PccGalaxyMapTextureService
                         diagnostics.Add($"Texture export '{texture.InMemoryPath}' has no readable mip data.");
                         continue;
                     }
-                    decoded[texture] = texture2D.GetPNG(mip);
+                    decoded[texture] = PlanetTextureMipReader.Decode(texture2D, mip, preferMips);
                 }
                 catch (Exception exception)
                 {
@@ -210,7 +214,7 @@ public sealed class PccGalaxyMapTextureService
             }
 
             var fingerprint = GalaxyMapPackageFingerprint.Capture(fullPath);
-            using var package = MEPackageHandler.OpenLE1Package(fullPath, forceLoadFromDisk: true);
+            using var package = OpenTexturePackage(fullPath, static _ => false);
             var textures = package.Exports
                 .Where(IsTextureExport)
                 .Select(export => new PackageTextureReference(
@@ -228,6 +232,17 @@ public sealed class PccGalaxyMapTextureService
                 textures);
             return textures;
         }
+    }
+
+    // This read-only index needs only package tables. The separate decode
+    // pass requests the selected exports. Never save a partially loaded PCC.
+    private static IMEPackage OpenTexturePackage(string path, Func<ExportEntry, bool> include)
+    {
+        var package = MEPackageHandler.UnsafePartialLoad(path, include);
+        if (package.Game == MEGame.LE1)
+            return package;
+        package.Dispose();
+        throw new InvalidDataException($"'{path}' is not an LE1 package.");
     }
 
     private static IEnumerable<string> CandidatePackages(
@@ -286,10 +301,13 @@ public sealed class PccGalaxyMapTextureService
 
     private static bool IsExactTextureMatch(PackageTextureReference texture, string reference)
     {
-        return string.Equals(texture.InMemoryPath, reference, StringComparison.OrdinalIgnoreCase) ||
-               string.Equals(texture.MemoryPath, reference, StringComparison.OrdinalIgnoreCase) ||
-               reference.EndsWith('.' + texture.InMemoryPath, StringComparison.OrdinalIgnoreCase) ||
-               reference.EndsWith('.' + texture.MemoryPath, StringComparison.OrdinalIgnoreCase);
+        if (reference.Equals(texture.InMemoryPath, StringComparison.OrdinalIgnoreCase) ||
+            reference.Equals(texture.MemoryPath, StringComparison.OrdinalIgnoreCase)) return true;
+
+        var separator = reference.IndexOf('.');
+        return separator > 0 &&
+               reference.AsSpan(0, separator).Equals(Path.GetFileNameWithoutExtension(texture.PackagePath), StringComparison.OrdinalIgnoreCase) &&
+               reference.AsSpan(separator + 1).Equals(texture.InMemoryPath, StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? PackageQualifier(string? reference)

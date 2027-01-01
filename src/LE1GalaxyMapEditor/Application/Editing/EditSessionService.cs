@@ -33,9 +33,9 @@ public sealed class EditSessionService
     private readonly PccGalaxyMapWriter _pccWriter;
     private readonly GalaxyMapModuleManifestStore _manifestStore;
     private readonly GalaxyMapModuleProfileStore _profileStore;
-    private bool _editSnapshotCaptured;
-    private EditHistorySnapshot? _historyBeforeUserEdit;
-    private EditChangeSetSnapshot? _changesBeforeUserEdit;
+    private EditCheckpoint? _pendingEdit;
+
+    private sealed record EditCheckpoint(EditHistorySnapshot History, EditChangeSetSnapshot Changes);
 
     public EditSessionService(
         EditorSession session,
@@ -83,44 +83,31 @@ public sealed class EditSessionService
 
     public void BeginUserEdit(HistoryPresentationState presentation)
     {
-        if (_session.Workspace is null || _editSnapshotCaptured)
-        {
-            return;
-        }
-
-        _historyBeforeUserEdit = _session.History.Capture();
-        _changesBeforeUserEdit = _session.Changes.Capture();
-        _session.History.PushUndo(CaptureState(presentation));
-        _session.History.ClearRedo();
-        _editSnapshotCaptured = true;
+        if (_session.Workspace is not null) _pendingEdit ??= CaptureCheckpoint(presentation);
     }
 
-    public void EnsureUndoSnapshot(HistoryPresentationState presentation)
+    private EditCheckpoint CaptureCheckpoint(HistoryPresentationState presentation)
     {
-        if (_editSnapshotCaptured)
-        {
-            _editSnapshotCaptured = false;
-            return;
-        }
-
-        if (_session.Workspace is null)
-        {
-            return;
-        }
-
-        _session.History.PushUndo(CaptureState(presentation));
+        // The undo entry already owns a copy of staged data, including any pending files.
+        // Use that same snapshot for rollback rather than copying the contents twice.
+        var state = CaptureState(presentation);
+        var checkpoint = new EditCheckpoint(_session.History.Capture(), state.Changes);
+        _session.History.PushUndo(state);
         _session.History.ClearRedo();
-    }
-
-    public void CompleteUserEdit()
-    {
-        _editSnapshotCaptured = false;
-        _historyBeforeUserEdit = null;
-        _changesBeforeUserEdit = null;
+        return checkpoint;
     }
 
     public void CancelUserEdit()
-        => RestoreUserEditCheckpoint();
+    {
+        if (_pendingEdit is not null) RestoreCheckpoint(_pendingEdit);
+        _pendingEdit = null;
+    }
+
+    private void RestoreCheckpoint(EditCheckpoint checkpoint)
+    {
+        _session.Changes.Restore(checkpoint.Changes);
+        _session.History.Restore(checkpoint.History);
+    }
 
     public WorkflowResult CompleteObservedEdit(
         GalaxyMapRow row,
@@ -135,7 +122,7 @@ public sealed class EditSessionService
             _session.Workspace?.Recompose();
             var impact = ChangeImpact.For([row.Table], [row.Key], isStructural: false);
             _session.Publish(impact);
-            CompleteUserEdit();
+            _pendingEdit = null;
             return WorkflowResult.Success(
                 $"Staged {row.Table} row {row.RowId} in {module.Tag}.",
                 presentation.SelectionKey ?? row.Key,
@@ -144,7 +131,7 @@ public sealed class EditSessionService
         }
         catch (Exception exception) when (IsExpectedOperationFailure(exception))
         {
-            RestoreUserEditCheckpoint();
+            CancelUserEdit();
             _session.Workspace?.Recompose();
             return WorkflowResult.Failure(exception.Message, presentation.SelectionKey);
         }
@@ -157,77 +144,42 @@ public sealed class EditSessionService
             return WorkflowResult.Failure("A writable active module is required for this edit.", request.Presentation.SelectionKey);
         }
 
-        var coalescedUserEdit = _editSnapshotCaptured;
-        var keys = request.AffectedRows.Distinct().ToArray();
-        var tables = request.Tables.Distinct().ToArray();
-        var backups = keys.ToDictionary(
+        var impact = ChangeImpact.For(request.Tables, request.AffectedRows, request.IsStructural);
+        var backups = impact.Rows.ToDictionary(
             key => key,
             key => layer.Find(key) is { } row ? GalaxyMapRowCloner.Clone(row) : null);
-        var changeSnapshot = _session.Changes.Capture();
-        var historySnapshot = _session.History.Capture();
-        var editSnapshotCaptured = _editSnapshotCaptured;
-
-        try
-        {
-            EnsureUndoSnapshot(request.Presentation);
-            IsApplying = true;
-            request.Mutation();
-            _session.Changes.MarkTables(layer.Module.Tag, tables);
-            _session.Workspace.Recompose();
-            var impact = ChangeImpact.For(tables, keys, request.IsStructural);
-            _session.Publish(impact);
-            if (coalescedUserEdit)
+        return ExecuteSessionMutation(new SessionMutationRequest(
+            () =>
             {
-                CompleteUserEdit();
-            }
-            return WorkflowResult.Success($"Staged: {request.SuccessMessage}",
-                request.Presentation.SelectionKey,
-                request.Presentation.Navigation,
-                impact);
-        }
-        catch (Exception exception) when (IsExpectedOperationFailure(exception))
-        {
-            RestoreRows(layer, backups);
-            if (coalescedUserEdit)
-            {
-                RestoreUserEditCheckpoint();
-            }
-            else
-            {
-                _session.Changes.Restore(changeSnapshot);
-                _session.History.Restore(historySnapshot);
-                _editSnapshotCaptured = editSnapshotCaptured;
-            }
-            _session.Workspace.Recompose();
-            return WorkflowResult.Failure(exception.Message, request.Presentation.SelectionKey);
-        }
-        finally
-        {
-            IsApplying = false;
-        }
+                request.Mutation();
+                _session.Changes.MarkTables(layer.Module.Tag, impact.Tables);
+            },
+            () => RestoreRows(layer, backups),
+            impact,
+            request.Presentation,
+            request.SuccessMessage), recomposeRows: true);
     }
 
-    public WorkflowResult ExecuteSessionMutation(SessionMutationRequest request)
+    public WorkflowResult ExecuteSessionMutation(SessionMutationRequest request) =>
+        ExecuteSessionMutation(request, recomposeRows: false);
+
+    private WorkflowResult ExecuteSessionMutation(SessionMutationRequest request, bool recomposeRows)
     {
-        if (_session.Workspace is null)
+        if (_session.Workspace is not { } workspace)
         {
             return WorkflowResult.Failure("A workspace is required for this edit.", request.Presentation.SelectionKey);
         }
 
-        var coalescedUserEdit = _editSnapshotCaptured;
-        var changeSnapshot = _session.Changes.Capture();
-        var historySnapshot = _session.History.Capture();
-        var editSnapshotCaptured = _editSnapshotCaptured;
+        // A field editor may already have captured the pre-edit values before its setter ran.
+        var checkpoint = _pendingEdit;
+        _pendingEdit = null;
         try
         {
-            EnsureUndoSnapshot(request.Presentation);
+            checkpoint ??= CaptureCheckpoint(request.Presentation);
             IsApplying = true;
             request.Mutation();
+            if (recomposeRows) workspace.Recompose();
             _session.Publish(request.Impact);
-            if (coalescedUserEdit)
-            {
-                CompleteUserEdit();
-            }
             return WorkflowResult.Success(
                 $"Staged: {request.SuccessMessage}",
                 request.Presentation.SelectionKey,
@@ -237,16 +189,8 @@ public sealed class EditSessionService
         catch (Exception exception) when (IsExpectedOperationFailure(exception))
         {
             request.Rollback();
-            if (coalescedUserEdit)
-            {
-                RestoreUserEditCheckpoint();
-            }
-            else
-            {
-                _session.Changes.Restore(changeSnapshot);
-                _session.History.Restore(historySnapshot);
-                _editSnapshotCaptured = editSnapshotCaptured;
-            }
+            if (checkpoint is not null) RestoreCheckpoint(checkpoint);
+            if (recomposeRows) workspace.Recompose();
             return WorkflowResult.Failure(exception.Message, request.Presentation.SelectionKey);
         }
         finally
@@ -285,6 +229,14 @@ public sealed class EditSessionService
 
             try
             {
+                var talkPackages = _session.Changes.TalkEdits
+                    .Where(edit => string.Equals(edit.Target.ModuleTag, tag, StringComparison.OrdinalIgnoreCase))
+                    .GroupBy(edit => edit.Target.PackagePath, StringComparer.OrdinalIgnoreCase)
+                    .Select(group => group.ToArray()).ToArray();
+                // A stale TLK must fail before a 2DA that refers to its new text is written.
+                foreach (var changes in talkPackages)
+                    TlkPackageWriter.CheckSource(layer.Module, changes[0].Target);
+
                 var files = _session.Changes.FilesFor(tag);
                 foreach (var pending in files)
                 {
@@ -324,6 +276,15 @@ public sealed class EditSessionService
                     }
                 }
 
+                // PCCs are independent commit boundaries. Never replay a successful
+                // replacement against its old fingerprint if a later file fails.
+                foreach (var changes in talkPackages)
+                {
+                    TlkPackageWriter.Write(layer.Module, changes);
+                    committedProgress = true;
+                    _session.Changes.ClearTlk(changes);
+                }
+
                 var metadataDirty = _session.Changes.IsMetadataDirty(tag);
                 if (metadataDirty && layer.Module.IsPccBacked)
                 {
@@ -348,7 +309,10 @@ public sealed class EditSessionService
                     }
                 }
 
-                completedModuleTags.Add(tag);
+                // A TLK-only edit is complete at the verified PCC boundary.
+                // It changes no workspace settings, and cannot be replayed if an
+                // unrelated workspace.json replacement subsequently fails.
+                if (_session.Changes.ContainsModule(tag)) completedModuleTags.Add(tag);
             }
             catch (Exception exception) when (IsExpectedOperationFailure(exception))
             {
@@ -483,9 +447,7 @@ public sealed class EditSessionService
     public void ClearHistory()
     {
         _session.History.Clear();
-        _editSnapshotCaptured = false;
-        _historyBeforeUserEdit = null;
-        _changesBeforeUserEdit = null;
+        _pendingEdit = null;
     }
 
     private EditorHistoryState CaptureState(HistoryPresentationState presentation)
@@ -519,7 +481,7 @@ public sealed class EditSessionService
 
         _session.Workspace = restored;
         _session.Changes.Restore(state.Changes);
-        _editSnapshotCaptured = false;
+        _pendingEdit = null;
         _session.Publish(ChangeImpact.StructuralAll);
         return new HistoryRestoreResult(true, message, state.Presentation, ChangeImpact.StructuralAll);
     }
@@ -540,19 +502,6 @@ public sealed class EditSessionService
                 layer.Upsert(backup);
             }
         }
-    }
-
-    private void RestoreUserEditCheckpoint()
-    {
-        if (_changesBeforeUserEdit is not null)
-        {
-            _session.Changes.Restore(_changesBeforeUserEdit);
-        }
-        if (_historyBeforeUserEdit is not null)
-        {
-            _session.History.Restore(_historyBeforeUserEdit);
-        }
-        CompleteUserEdit();
     }
 
     private static bool IsExpectedOperationFailure(Exception exception)

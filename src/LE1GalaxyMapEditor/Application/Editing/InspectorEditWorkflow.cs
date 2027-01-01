@@ -25,7 +25,8 @@ public sealed class InspectorEditWorkflow(
         return row switch
         {
             _ when propertyName == nameof(GalaxyMapRow.RowId) => true,
-            _ when propertyName == "AvailabilityAlways" => true,
+            Cluster or GalaxySystem or Planet or PlotPlanetEntry when
+                propertyName == AvailabilityPreset.PropertyName && value is AvailabilityPreset => true,
             Cluster => propertyName == nameof(Cluster.Label),
             GalaxySystem => propertyName is nameof(GalaxySystem.Label) or nameof(GalaxySystem.ClusterRowId) || move,
             Planet planet => propertyName is nameof(Planet.Label) or nameof(Planet.SystemRowId) or
@@ -139,13 +140,13 @@ public sealed class InspectorEditWorkflow(
             case Cluster cluster when propertyName == nameof(Cluster.Label):
             {
                 var label = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
-                if (!TryLabelSuffix(label, "Cluster", out var suffix) ||
+                if (!GalaxyMapIdentity.TryLabelSuffix(label, "Cluster", out var suffix) ||
                     suffix is <= 0 or > GalaxyMapIdentityLimits.MaxClusterLabel)
                 {
                     return "Use a Cluster label from Cluster01 to Cluster99.";
                 }
                 if (document.Clusters.Any(candidate => candidate.RowId != cluster.RowId &&
-                        TryLabelSuffix(candidate.Label, "Cluster", out var other) && other == suffix))
+                        GalaxyMapIdentity.TryLabelSuffix(candidate.Label, "Cluster", out var other) && other == suffix))
                 {
                     return $"Cluster code {suffix} is already used by another Cluster.";
                 }
@@ -163,14 +164,14 @@ public sealed class InspectorEditWorkflow(
                 {
                     return $"Cluster row {clusterRowId} is not available.";
                 }
-                if (!TryLabelSuffix(label, "System", out var suffix) ||
+                if (!GalaxyMapIdentity.TryLabelSuffix(label, "System", out var suffix) ||
                     suffix is <= 0 or > GalaxyMapIdentityLimits.MaxSystemLabel)
                 {
                     return "Use a System label from System01 to System09.";
                 }
                 if (document.Systems.Any(candidate => candidate.RowId != system.RowId &&
                         candidate.ClusterRowId == clusterRowId &&
-                        TryLabelSuffix(candidate.Label, "System", out var other) && other == suffix))
+                        GalaxyMapIdentity.TryLabelSuffix(candidate.Label, "System", out var other) && other == suffix))
                 {
                     return $"System code {suffix:00} is already used in that Cluster.";
                 }
@@ -188,18 +189,18 @@ public sealed class InspectorEditWorkflow(
                 {
                     return $"System row {systemRowId} is not available or has no valid Cluster.";
                 }
-                if (!TryLabelSuffix(label, "Planet", out var suffix) ||
+                if (!GalaxyMapIdentity.TryLabelSuffix(label, "Planet", out var suffix) ||
                     suffix is <= 0 or > GalaxyMapIdentityLimits.MaxPlanetLabel)
                 {
                     return "Use Planet followed by a number from 01 to 99.";
                 }
                 if (document.Planets.Any(candidate => candidate.RowId != planet.RowId &&
                         candidate.SystemRowId == systemRowId &&
-                        TryLabelSuffix(candidate.Label, "Planet", out var other) && other == suffix))
+                        GalaxyMapIdentity.TryLabelSuffix(candidate.Label, "Planet", out var other) && other == suffix))
                 {
                     return $"Planet code {suffix:00} is already used in that System.";
                 }
-                if (!TryCalculateActiveWorld(system.Cluster.Label, system.Label, label, out var activeWorld) ||
+                if (!GalaxyMapIdentity.TryDeriveActiveWorld(system.Cluster.Label, system.Label, label, out var activeWorld) ||
                     document.Planets.Any(candidate => candidate.RowId != planet.RowId && candidate.ActiveWorld == activeWorld))
                 {
                     return "That label chain cannot produce a unique, valid ActiveWorld value.";
@@ -287,11 +288,14 @@ public sealed class InspectorEditWorkflow(
         workspace.SetActiveModule(target);
         var layer = workspace.ActiveLayer!;
         var existing = layer.Find(row.Key);
+        // The inspected row can be a lower layer. Preserve the target's other
+        // cells, their PCC types and any uncommitted changes on this override.
         var physical = existing is null
             ? GalaxyMapRowCloner.CloneForOverride(row, target)
-            : GalaxyMapRowCloner.Clone(row);
-        physical.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(row.Key).Any(candidate =>
-            !string.Equals(candidate.Origin?.ModuleTag, target.Tag, StringComparison.OrdinalIgnoreCase)));
+            : GalaxyMapRowCloner.Clone(existing);
+        if (existing is not null)
+            GalaxyMapRowValueAccessor.SetValue(physical, column, GalaxyMapRowValueAccessor.GetValue(row, column));
+        physical.Origin = workspace.OriginFor(row.Key, target);
         GalaxyMapRowAuthoring.EnsureSnapshot(physical).MarkDirty(column);
         return edits.ExecuteMutation(new EditMutationRequest(
             [row.Key],
@@ -338,7 +342,7 @@ public sealed class InspectorEditWorkflow(
             return WorkflowResult.Failure(validationError, inspectedRow.Key);
         }
 
-        if (ValuesEqual(GalaxyMapRowValueAccessor.GetValue(inspectedRow, column), value))
+        if (Equals(GalaxyMapRowValueAccessor.GetValue(inspectedRow, column), value))
         {
             return WorkflowResult.Success(
                 $"{inspectedRow.Table} row {inspectedRow.RowId} was already set to that value.",
@@ -361,8 +365,7 @@ public sealed class InspectorEditWorkflow(
         var staged = existing is not null
             ? GalaxyMapRowCloner.Clone(existing)
             : GalaxyMapRowCloner.CloneForOverride(inspectedRow, target);
-        staged.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(inspectedRow.Key).Any(candidate =>
-            !string.Equals(candidate.Origin?.ModuleTag, target.Tag, StringComparison.OrdinalIgnoreCase)));
+        staged.Origin = workspace.OriginFor(inspectedRow.Key, target);
         GalaxyMapRowValueAccessor.SetValue(staged, column, value);
         GalaxyMapRowAuthoring.EnsureSnapshot(staged).MarkDirty(column);
 
@@ -391,7 +394,9 @@ public sealed class InspectorEditWorkflow(
             return new InspectorEditResult(false);
         }
 
-        if (ValidateEdit(inspectedRow, propertyName, value) is { } validationError)
+        var layer = workspace.ModuleLayers.First(candidate =>
+            string.Equals(candidate.Module.Tag, target.Tag, StringComparison.OrdinalIgnoreCase));
+        if (ValidateEdit(layer.Find(inspectedRow.Key) ?? inspectedRow, propertyName, value) is { } validationError)
         {
             return new InspectorEditResult(true, WorkflowResult.Failure(validationError));
         }
@@ -402,8 +407,6 @@ public sealed class InspectorEditWorkflow(
         }
 
         var moveRequest = propertyName == MoveParentProperty ? value as MoveParentChange : null;
-        var layer = workspace.ModuleLayers.First(candidate =>
-            string.Equals(candidate.Module.Tag, target.Tag, StringComparison.OrdinalIgnoreCase));
         workspace.SetActiveModule(target);
 
         var staged = new Dictionary<GalaxyMapRowKey, GalaxyMapRow>();
@@ -418,15 +421,14 @@ public sealed class InspectorEditWorkflow(
             var copy = existing is not null
                 ? GalaxyMapRowCloner.Clone((T)existing)
                 : GalaxyMapRowCloner.CloneForOverride(source, target);
-            copy.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(source.Key).Any(candidate =>
-                !string.Equals(candidate.Origin?.ModuleTag, target.Tag, StringComparison.OrdinalIgnoreCase)));
+            copy.Origin = workspace.OriginFor(source.Key, target);
             staged[source.Key] = copy;
-            return (T)copy;
+            return copy;
         }
 
         void UpdatePlanetIdentity(Planet source, string clusterLabel, string systemLabel, string planetLabel)
         {
-            if (!TryCalculateActiveWorld(clusterLabel, systemLabel, planetLabel, out var activeWorld))
+            if (!GalaxyMapIdentity.TryDeriveActiveWorld(clusterLabel, systemLabel, planetLabel, out var activeWorld))
             {
                 return;
             }
@@ -444,32 +446,33 @@ public sealed class InspectorEditWorkflow(
 
         switch (inspectedRow)
         {
-            case GalaxyMapRow availabilityRow when propertyName == "AvailabilityAlways" && value is string[] availabilityFields:
+            case GalaxyMapRow availabilityRow when propertyName == AvailabilityPreset.PropertyName && value is AvailabilityPreset preset:
             {
-                var stagedRow = Stage(availabilityRow);
-                foreach (var field in availabilityFields)
+                void ApplyRules(GalaxyMapRow source)
                 {
-                    var token = field.EndsWith("Function", StringComparison.OrdinalIgnoreCase) ? "974" : "1";
-                    stagedRow.SetExtraField(field, token);
-                    GalaxyMapRowAuthoring.MarkDirty(stagedRow, field);
+                    var original = layer.Find(source.Key) ?? source;
+                    foreach (var (column, token) in preset.Values(original))
+                    {
+                        if (original.ExtraFields[column] == token) continue;
+                        var destination = Stage(source);
+                        destination.SetExtraField(column, token);
+                        GalaxyMapRowAuthoring.MarkDirty(destination, column);
+                    }
                 }
 
-                if (availabilityRow is Planet sourcePlanet && sourcePlanet.PlotPlanet is { } sourcePlot)
+                ApplyRules(availabilityRow);
+                if (availabilityRow is Planet { PlotPlanet: { } linked } && preset.Scope != AvailabilityScope.UsablePlanet)
+                    ApplyRules(linked);
+                if (staged.Count == 0)
                 {
-                    var plot = Stage(sourcePlot);
-                    foreach (var field in availabilityFields.Where(field =>
-                                 !field.StartsWith("UsablePlanet", StringComparison.OrdinalIgnoreCase)))
-                    {
-                        var token = field.EndsWith("Function", StringComparison.OrdinalIgnoreCase) ? "974" : "1";
-                        plot.SetExtraField(field, token);
-                        GalaxyMapRowAuthoring.MarkDirty(plot, field);
-                    }
+                    edits.CancelUserEdit();
+                    return new InspectorEditResult(true);
                 }
                 break;
             }
             case Cluster inspectedCluster when value is string newLabel:
             {
-                if (!TryLabelSuffix(newLabel, "Cluster", out var newClusterNumber) ||
+                if (!GalaxyMapIdentity.TryLabelSuffix(newLabel, "Cluster", out var newClusterNumber) ||
                     newClusterNumber is <= 0 or > GalaxyMapIdentityLimits.MaxClusterLabel)
                 {
                     return new InspectorEditResult(false);
@@ -513,11 +516,11 @@ public sealed class InspectorEditWorkflow(
                 var system = Stage(inspectedSystem);
                 var clusterRowId = moveRequest?.ParentRowId ?? (propertyName == nameof(GalaxySystem.ClusterRowId)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
-                    : inspectedSystem.ClusterRowId);
+                    : system.ClusterRowId);
                 var systemLabel = moveRequest?.ResultingLabel ?? (propertyName == nameof(GalaxySystem.Label)
                     ? Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty
-                    : inspectedSystem.Label);
-                if (!TryLabelSuffix(systemLabel, "System", out var systemNumber) ||
+                    : system.Label);
+                if (!GalaxyMapIdentity.TryLabelSuffix(systemLabel, "System", out var systemNumber) ||
                     systemNumber is <= 0 or > GalaxyMapIdentityLimits.MaxSystemLabel ||
                     !document.ClustersByRowId.TryGetValue(clusterRowId, out var parentCluster))
                 {
@@ -590,12 +593,12 @@ public sealed class InspectorEditWorkflow(
 
                 var systemRowId = moveRequest?.ParentRowId ?? (propertyName == nameof(Planet.SystemRowId)
                     ? Convert.ToInt32(value, CultureInfo.InvariantCulture)
-                    : inspectedPlanet.SystemRowId);
+                    : planet.SystemRowId);
                 var planetLabel = moveRequest?.ResultingLabel ?? (propertyName == nameof(Planet.Label)
                     ? Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty
-                    : inspectedPlanet.Label);
+                    : planet.Label);
                 if (!document.SystemsByRowId.TryGetValue(systemRowId, out var parentSystem) || parentSystem.Cluster is null ||
-                    !TryCalculateActiveWorld(parentSystem.Cluster.Label, parentSystem.Label, planetLabel, out var activeWorld))
+                    !GalaxyMapIdentity.TryDeriveActiveWorld(parentSystem.Cluster.Label, parentSystem.Label, planetLabel, out var activeWorld))
                 {
                     return new InspectorEditResult(false);
                 }
@@ -661,8 +664,7 @@ public sealed class InspectorEditWorkflow(
 
         var staged = GalaxyMapRowCloner.Clone(existing);
         staged.RowId = newRowId;
-        staged.Origin = new GalaxyMapRowOrigin(target, workspace.GetOverrideChain(newKey).Any(candidate =>
-            !string.Equals(candidate.Origin?.ModuleTag, target.Tag, StringComparison.OrdinalIgnoreCase)));
+        staged.Origin = workspace.OriginFor(newKey, target);
         GalaxyMapRowAuthoring.MarkDirty(staged, CsvRowSnapshot.RowIdColumnName);
 
         var updatedPresentation = presentation with { SelectionKey = newKey };
@@ -678,19 +680,6 @@ public sealed class InspectorEditWorkflow(
             $"Changed {inspectedRow.Table} row ID {oldKey.RowId} to {newRowId} without altering references.",
             IsStructural: true));
         return new InspectorEditResult(true, result);
-    }
-
-    public static bool TryLabelSuffix(string label, string prefix, out int suffix)
-    {
-        suffix = 0;
-        if (!Enum.TryParse<GalaxyMapIdentityKind>(prefix, ignoreCase: true, out var kind))
-        {
-            return false;
-        }
-
-        var parsed = GalaxyMapIdentity.ParseLabelSyntax(label, kind);
-        suffix = parsed.Suffix;
-        return parsed.Status == GalaxyMapLabelParseStatus.Parsed;
     }
 
     public static bool IsPlotPlanetMirrorField(string propertyName)
@@ -732,17 +721,4 @@ public sealed class InspectorEditWorkflow(
             GalaxyMapIdentity.TryEncodeClusterRelayEndpoint(cluster.Label, out var clusterCode) &&
             clusterCode == encoded) == 1;
     }
-
-    private static bool ValuesEqual(object? left, object? right)
-        => left is double leftNumber && right is double rightNumber
-            ? leftNumber.Equals(rightNumber)
-            : Equals(left, right);
-
-    private static bool TryCalculateActiveWorld(
-        string clusterLabel,
-        string systemLabel,
-        string planetLabel,
-        out int activeWorld)
-        => GalaxyMapIdentity.TryDeriveActiveWorld(
-            clusterLabel, systemLabel, planetLabel, out activeWorld);
 }

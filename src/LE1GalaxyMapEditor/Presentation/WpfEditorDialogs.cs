@@ -168,7 +168,7 @@ public sealed class WpfEditorDialogs(
         var dialog = new OpenFileDialog
         {
             Title = "Choose Cluster background texture",
-            Filter = "Image files (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|All files (*.*)|*.*",
+            Filter = GalaxyMapTextureService.ImageFilter,
             Multiselect = false,
             CheckFileExists = true
         };

@@ -1,68 +1,32 @@
 # LE1 Galaxy Map Editor
 
-LE1 Galaxy Map Editor is a Windows tool for creating and editing Mass Effect Legendary Edition galaxy-map modules for LE1.
-It combines a visual map editor, a merged 2DA table view and a highly accurate Planet Designer in one workspace.
+Edit the galaxy map in *Mass Effect Legendary Edition* (LE1). Move planets around, add new systems, change relay routes and write planet descriptions.
 
-![LE1 Galaxy Map Editor showing the Hierarchy, Galaxy view, Properties and module bar](docs/images/main-window.png)
+[Download the editor](https://github.com/AudemusN7/LE1GalaxyMapEditor/releases) · [Make your first edit](docs/GETTING-STARTED.md) · [Keyboard shortcuts](docs/SHORTCUTS-AND-GESTURES.md)
 
-## Core features
+![The Milky Way with the Serpent Nebula selected and relay routes shown in red](docs/images/galaxy-selection.png)
 
-- Navigate and edit the Galaxy, Cluster and System maps.
-- Add, clone, move and remove Clusters, Systems, planets and system objects.
-- Create and redirect Relay connections between Clusters.
-- Inspect and edit the six galaxy-map 2DA tables in a merged workspace view.
-- Design planet materials with a live preview that closely matches their appearance in LE1.
-- Mount several DLC modules, compare their rows and create overrides without changing BASEGAME files.
-- Create, open and commit galaxy-map PCCs directly through Legendary Explorer Core.
-- Validate IDs, relationships, coordinates, labels, PlotPlanet/Map links and Relay topology.
+## Getting started
 
-## Requirements
+You’ll need 64-bit Windows 10 or 11 and the [x64 .NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0). Extract `LE1GalaxyMapEditor.exe` and run it.
 
-- 64-bit Windows 10 or Windows 11.
-- [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0).
+You can explore the vanilla map without setting up a mod. Press **Ctrl+K**, type `Sol Earth` and hit **Enter**. Double-click Earth to open **Planet Designer**. Try changing the ocean colour, then press **Ctrl+B** to compare it with the original.
 
-The full .NET runtime is not included, so install the Desktop Runtime separately and keep the extracted executable, libraries and resources together.
+![Earth before and after applying a Mars template in Planet Designer](docs/images/planet-compare.png)
 
-## Documentation Map
+The editor reads meshes, textures and shaders from your LE1 installation. You can save a planet as a personal template with just **BASEGAME** open.
 
-- [Getting Started](docs/GETTING-STARTED.md)
-- [Workspace and Modules](docs/WORKSPACE-AND-MODULES.md)
-- [Galaxy Map Editor](docs/GALAXY-MAP-EDITOR.md)
-- [2DA Table Editor](docs/2DA-TABLE-EDITOR.md)
-- [Planet Designer](docs/PLANET-DESIGNER.md)
-- [Validation and Errors](docs/VALIDATION-AND-ERRORS.md)
-- [Shortcuts and Gestures](docs/SHORTCUTS-AND-GESTURES.md)
-- [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [2DA System and Properties Overview](docs/2DA-DOCUMENTATION.md)
-- [Known Limitations](docs/KNOWN-LIMITATIONS.md)
+To use it in-game, [open or create a galaxy map PCC in your DLC](docs/GETTING-STARTED.md). **Apply appearance** adds the planet to your pending changes. **Commit** in the main window writes them to the PCC. BASEGAME stays untouched.
 
-## Launching the editor
+## Guides
 
-1. Extract the complete release archive to a folder.
-2. Keep the executable, DLLs and `resources` folder together.
-3. Run `LE1GalaxyMapEditor.exe`.
+- [Add planets, set up landing sites and connect clusters](docs/GALAXY-MAP-EDITOR.md)
+- [Design a planet or reuse an existing one](docs/PLANET-DESIGNER.md)
+- [Edit names and descriptions](docs/WORKSPACE-AND-MODULES.md#edit-tlk-strings)
+- [Work with multiple mods](docs/WORKSPACE-AND-MODULES.md)
+- [Edit the 2DA tables](docs/2DA-TABLE-EDITOR.md) · [Look up a column](docs/2DA-DOCUMENTATION.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md) · [Changelog](CHANGELOG.md)
 
-BASEGAME data loads automatically. Use **New Module** to create a galaxy-map PCC in an existing DLC, or **Open Module** to link an existing galaxy-map PCC. The PCC must be directly inside the DLC's `CookedPCConsole` folder, alongside a valid `AutoLoad.ini` in the DLC root.
+## Thanks
 
-## How edits work
-
-BASEGAME module is read-only. Any edit is automatically written to your edit module as new rows or same-ID overrides.
-
-The Galaxy Map Editor, 2DA Table Editor and Planet Designer share the same uncommitted changes and Undo/Redo history. **Apply appearance** moves a Planet Designer draft into that shared history; it does not write the change to disk.
-
-Use **Commit** to write all uncommitted module changes directly to their galaxy-map PCCs. The active module chooses where new rows and overrides are authored; effective rows follow the DLC mount priority read from `AutoLoad.ini`.
-
-## Limitations
-
-- Galaxy-map 2DA exports are written directly, but the editor does not build a DLC, install a mod or edit TLK strings.
-- BASEGAME rows cannot be deleted directly. This is intentional to avoid accidentally mangling your workspace.
-- Inherited Relay connections can be redirected, but not broken.
-- Planet Designer can resolve registered resource-PCC textures, but unresolved custom references use fallbacks and the preview camera is fixed.
-- The 2DA Table Editor cannot add or delete rows.
-
-See [Known Limitations](docs/KNOWN-LIMITATIONS.md) for more details.
-
-# Special Thanks
-- SirCxyrtyx: For shader readability/parsing
-- DropTheSquid: For glTF mesh export functionality
-- 55tumbl: For existing documentation/tutorials for 2DA modification
+Thanks to SirCxyrtyx for the shader parsing work, DropTheSquid for glTF mesh export and 55tumbl for the 2DA documentation and tutorials.

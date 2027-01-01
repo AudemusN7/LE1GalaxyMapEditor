@@ -81,25 +81,14 @@ public partial class PlanetCreationWindow : Window
         LandableDestinationRequest? destination = null;
         if (option.Value != PlanetCreationTemplate.AsteroidBelt && LandableBox.IsChecked == true)
         {
-            if (string.IsNullOrWhiteSpace(MapNameBox.Text) || string.IsNullOrWhiteSpace(StartPointBox.Text) ||
-                string.IsNullOrWhiteSpace(EventBox.Text))
+            destination = LandableDestinationWindow.ReadDestination(
+                MapNameBox.Text, StartPointBox.Text, EventBox.Text, ButtonLabelBox.Text,
+                PlotPlanetBox.IsChecked == true, out var error);
+            if (destination is null)
             {
-                ErrorText.Text = "A landable destination needs a persistent level, StartPoint and Remote Event.";
+                ErrorText.Text = error;
                 return;
             }
-            int? buttonLabel = null;
-            if (!string.IsNullOrWhiteSpace(ButtonLabelBox.Text))
-            {
-                if (!int.TryParse(ButtonLabelBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
-                {
-                    ErrorText.Text = "Use button TLK must be a whole number or blank.";
-                    return;
-                }
-                buttonLabel = parsed;
-            }
-            destination = new LandableDestinationRequest(
-                MapNameBox.Text.Trim(), StartPointBox.Text.Trim(), EventBox.Text.Trim(), buttonLabel,
-                PlotPlanetBox.IsChecked == true);
         }
 
         Result = new PlanetCreationRequest(option.Value, NameTextBox.Text.Trim(), name, scale, destination);

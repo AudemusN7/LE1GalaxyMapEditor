@@ -1,20 +1,12 @@
 using System.Globalization;
 using LE1GalaxyMapEditor.Models;
+using LE1GalaxyMapEditor.Workflows.Editing;
 
 namespace LE1GalaxyMapEditor.Services;
 
 /// <summary>Allocates unused row IDs within the active module’s reserved range.</summary>
 public sealed class GalaxyMapRowFactory
 {
-    private static readonly HashSet<string> ClusterColumns = Fields(
-        "Label", "X", "Y", "Name", "NameText", "SphereSize", "Background");
-    private static readonly HashSet<string> SystemColumns = Fields(
-        "Label", "Cluster", "X", "Y", "Name", "NameText", "Scale", "ShowNebula");
-    private static readonly HashSet<string> PlanetColumns = Fields(
-        "Label", "System", "X", "Y", "Name", "NameText", "ActiveWorld", "Description",
-        "ButtonLabel", "Map", "Scale", "RingColor", "OrbitRing", "SystemLevelType",
-        "PlanetLevelType", "Event", "ImageIndex");
-
     private readonly GalaxyMapWorkspace _workspace;
     private readonly ModuleIdAllocator _allocator;
 
@@ -47,8 +39,7 @@ public sealed class GalaxyMapRowFactory
             Background = "BIOA_GalaxyMap_T.Cluster01"
         };
 
-        return AddNewRow(row, ClusterColumns,
-            column => GalaxyMapDefaults.ExtraValue(GalaxyMapTable.Cluster, column));
+        return AddNewRow(row);
     }
 
     public GalaxySystem CreateSystem(
@@ -77,8 +68,7 @@ public sealed class GalaxyMapRowFactory
             ShowNebula = 0
         };
 
-        return AddNewRow(row, SystemColumns,
-            column => GalaxyMapDefaults.ExtraValue(GalaxyMapTable.System, column));
+        return AddNewRow(row);
     }
 
     public Planet CreatePlanet(
@@ -123,8 +113,7 @@ public sealed class GalaxyMapRowFactory
         }
         GalaxyMapDefaults.ApplyTemplateExtraValues(row, template);
 
-        return AddNewRow(row, PlanetColumns,
-            column => GalaxyMapDefaults.ExtraValue(GalaxyMapTable.Planet, column));
+        return AddNewRow(row);
     }
 
     public static bool TryDeriveActiveWorld(GalaxySystem system, string planetLabel, out int activeWorld)
@@ -136,47 +125,11 @@ public sealed class GalaxyMapRowFactory
                    cluster.Label, system.Label, planetLabel, out activeWorld);
     }
 
-    private T AddNewRow<T>(
-        T row,
-        IReadOnlySet<string> knownColumns,
-        Func<string, string> extraDefault)
+    private T AddNewRow<T>(T row)
         where T : GalaxyMapRow
     {
         var layer = RequireActiveLayer();
-        var schema = layer.GetSchema(row.Table) ?? CsvGalaxyMapLoader.GetCanonicalSchema(row.Table);
-        if (layer.GetSchema(row.Table) is null)
-        {
-            layer.SetSchema(schema);
-        }
-
-        foreach (var header in schema.Headers.Skip(1))
-        {
-            if (!knownColumns.Contains(header))
-            {
-                if (!row.ExtraFields.ContainsKey(header))
-                {
-                    row.AddExtraField(header, extraDefault(header));
-                }
-            }
-        }
-
-        row.Origin = new GalaxyMapRowOrigin(layer.Module, OverridesLowerLayer: false);
-        var values = schema.Headers
-            .Select((header, index) => index == 0
-                ? row.RowId.ToString(CultureInfo.InvariantCulture)
-                : CsvValue(row, header))
-            .ToArray();
-        var snapshot = new CsvRowSnapshot(
-            $"GalaxyMap_{row.Table}_part.csv",
-            sourceRowNumber: 0,
-            schema.Headers,
-            values);
-        for (var index = 0; index < schema.Headers.Count; index++)
-        {
-            snapshot.MarkDirty(index == 0 ? CsvRowSnapshot.RowIdColumnName : schema.Headers[index]);
-        }
-
-        row.CsvSnapshot = snapshot;
+        GalaxyMapRowAuthoring.PrepareNewRow(layer, row, captureValues: true);
         layer.Upsert(row);
         var sourceOrder = layer.GetSourceRowOrder(row.Table).ToList();
         if (!sourceOrder.Contains(row.RowId))
@@ -285,75 +238,4 @@ public sealed class GalaxyMapRowFactory
 
     private static string UsefulName(string? supplied, string fallback)
         => string.IsNullOrWhiteSpace(supplied) ? fallback : supplied.Trim();
-
-    private static HashSet<string> Fields(params string[] names)
-        => new(names, StringComparer.OrdinalIgnoreCase);
-
-    private static string CsvValue(GalaxyMapRow row, string column)
-    {
-        if (row.ExtraFields.TryGetValue(column, out var extra))
-        {
-            return extra;
-        }
-
-        return row switch
-        {
-            Cluster cluster => ClusterValue(cluster, column),
-            GalaxySystem system => SystemValue(system, column),
-            Planet planet => PlanetValue(planet, column),
-            _ => throw new ArgumentException($"The factory does not create {row.Table} rows.", nameof(row))
-        };
-    }
-
-    private static string ClusterValue(Cluster row, string column) => column.ToUpperInvariant() switch
-    {
-        "LABEL" => row.Label,
-        "X" => Number(row.X),
-        "Y" => Number(row.Y),
-        "NAME" => Integer(row.Name),
-        "NAMETEXT" => row.NameText,
-        "SPHERESIZE" => Number(row.SphereSize),
-        "BACKGROUND" => row.Background,
-        _ => string.Empty
-    };
-
-    private static string SystemValue(GalaxySystem row, string column) => column.ToUpperInvariant() switch
-    {
-        "LABEL" => row.Label,
-        "CLUSTER" => Integer(row.ClusterRowId),
-        "X" => Number(row.X),
-        "Y" => Number(row.Y),
-        "NAME" => Integer(row.Name),
-        "NAMETEXT" => row.NameText,
-        "SCALE" => Number(row.Scale),
-        "SHOWNEBULA" => Integer(row.ShowNebula),
-        _ => string.Empty
-    };
-
-    private static string PlanetValue(Planet row, string column) => column.ToUpperInvariant() switch
-    {
-        "LABEL" => row.Label,
-        "SYSTEM" => Integer(row.SystemRowId),
-        "X" => Number(row.X),
-        "Y" => Number(row.Y),
-        "NAME" => Integer(row.Name),
-        "NAMETEXT" => row.NameText,
-        "ACTIVEWORLD" => Integer(row.ActiveWorld),
-        "DESCRIPTION" => NullableInteger(row.Description),
-        "BUTTONLABEL" => NullableInteger(row.ButtonLabel),
-        "MAP" => Integer(row.MapRowId),
-        "SCALE" => Number(row.Scale),
-        "RINGCOLOR" => row.RingColor.ToString(CultureInfo.InvariantCulture),
-        "ORBITRING" => Integer(row.OrbitRing),
-        "SYSTEMLEVELTYPE" => Integer(row.SystemLevelType),
-        "PLANETLEVELTYPE" => NullableInteger(row.PlanetLevelType),
-        "EVENT" => row.Event,
-        "IMAGEINDEX" => NullableInteger(row.ImageIndex),
-        _ => string.Empty
-    };
-
-    private static string Number(double value) => GalaxyMapNumber.Serialize(value);
-    private static string Integer(int value) => value.ToString(CultureInfo.InvariantCulture);
-    private static string NullableInteger(int? value) => value?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
-
 }
